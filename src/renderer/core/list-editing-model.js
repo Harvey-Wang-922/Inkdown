@@ -26,18 +26,18 @@ export class ListEditingModel {
 
     const childLists = this.childLists(item);
     const previous = item.previousElementSibling;
-    if (!ownText && childLists.length && previous?.tagName === 'LI') {
-      this.adoptChildren(previous, childLists);
+    if (!ownText && !content.querySelector('img') && childLists.length && previous?.tagName === 'LI') {
       const gap = document.createElement('p');
       gap.dataset.listGap = '';
       gap.innerHTML = '<br>';
-      previous.insertBefore(gap, this.childLists(previous)[0] || null);
+      previous.append(gap);
+      previous.append(...this.followingBlocks(content));
       const list = item.parentElement; item.remove(); this.removeEmptyList(list);
       this.caret.place(gap, true);
       return true;
     }
     if (this.isNested(item)) return this.outdent(item);
-    this.replaceWithParagraph(item, childLists);
+    this.replaceWithParagraph(item);
     return true;
   }
 
@@ -47,7 +47,7 @@ export class ListEditingModel {
     if (!selection.rangeCount || !selection.isCollapsed || !content.contains(selection.anchorNode)) return false;
     if (!this.cleanText(content) && !content.querySelector('img')) {
       if (this.isNested(item)) return this.outdent(item);
-      this.replaceWithParagraph(item, this.childLists(item));
+      this.replaceWithParagraph(item);
       return true;
     }
 
@@ -58,7 +58,7 @@ export class ListEditingModel {
     if (!content.textContent && !content.querySelector('img')) content.innerHTML = '<br>';
     const next = this.createSibling(item, tail);
     item.parentElement.insertBefore(next, item.nextSibling);
-    this.moveTrailingChildren(item, next);
+    next.append(...this.followingBlocks(content));
     this.caret.place(this.resolveContent(next, true), true);
     return true;
   }
@@ -67,7 +67,8 @@ export class ListEditingModel {
     const list = item.parentElement;
     const previous = item.previousElementSibling;
     if (!list || !/^(UL|OL)$/.test(list.tagName) || previous?.tagName !== 'LI') return false;
-    let nested = this.childLists(previous).find(node => node.tagName === list.tagName);
+    let nested = previous.lastElementChild;
+    if (nested?.tagName !== list.tagName) nested = null;
     if (!nested) { nested = document.createElement(list.tagName.toLowerCase()); previous.append(nested); }
     const content = this.resolveContent(item, true);
     const selection = window.getSelection();
@@ -87,23 +88,26 @@ export class ListEditingModel {
       if (sibling.tagName === 'LI') trailingItems.push(sibling);
     }
     if (trailingItems.length) {
-      let continuation = this.childLists(item).find(node => node.tagName === list.tagName);
+      let continuation = item.lastElementChild;
+      if (continuation?.tagName !== list.tagName) continuation = null;
       if (!continuation) {
         continuation = document.createElement(list.tagName.toLowerCase());
         item.append(continuation);
       }
       trailingItems.forEach(sibling => continuation.append(sibling));
     }
+    // Content after the old child list must follow the lifted branch.
+    if (list.parentElement === parentItem) item.append(...this.followingBlocks(list));
     parentItem.parentElement.insertBefore(item, parentItem.nextSibling);
     this.removeEmptyList(list); this.caret.placeAtTextOffset(content, offset); return true;
   }
 
-  replaceWithParagraph(item, childLists = []) {
+  replaceWithParagraph(item) {
     const paragraph = document.createElement('p');
     const content = this.resolveContent(item, true);
     paragraph.append(...content.childNodes);
     if (!paragraph.textContent && !paragraph.querySelector('img')) paragraph.innerHTML = '<br>';
-    this.replaceItem(item, [paragraph, ...childLists]);
+    this.replaceItem(item, [paragraph, ...this.followingBlocks(content)]);
     this.caret.place(paragraph, true);
   }
 
@@ -123,16 +127,10 @@ export class ListEditingModel {
     }
   }
 
-  adoptChildren(parent, lists) {
-    for (const list of lists) {
-      const existing = this.childLists(parent).find(node => node.tagName === list.tagName);
-      if (existing) { [...list.children].forEach(child => existing.append(child)); list.remove(); }
-      else parent.append(list);
-    }
-  }
-
-  moveTrailingChildren(source, target) {
-    this.childLists(source).forEach(list => target.append(list));
+  followingBlocks(node) {
+    const blocks = [];
+    for (let next = node.nextSibling; next; next = next.nextSibling) blocks.push(next);
+    return blocks;
   }
 
   createSibling(item, fragment) {
