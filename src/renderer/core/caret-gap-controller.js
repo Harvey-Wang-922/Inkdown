@@ -111,3 +111,6 @@ export class CaretGapController {
     while ((node = walker.nextNode())) last = node;
     if (!last) return;
     const range = document.createRange(); range.setStart(last, last.length); range.collapse(true);
+    selection.removeAllRanges(); selection.addRange(range);
+  }
+}
