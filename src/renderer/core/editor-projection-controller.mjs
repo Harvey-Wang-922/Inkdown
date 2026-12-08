@@ -1,3 +1,5 @@
+import { normalizeProjectionWhitespace } from './projection-whitespace.js';
+
 // Projection has one transaction boundary through loading, installation and view activation.
 export class EditorProjectionController {
   constructor({ coordinator, render, source, visual, pane, normalize, capture, activate, onError,
@@ -24,10 +26,7 @@ export class EditorProjectionController {
       const activate = () => {
         if (!this.coordinator.isCurrent(operation)) return;
         if (!sourceMode) {
-          // Formatting whitespace from rendering is not an editable paragraph.
-          for (const node of [...this.visual.childNodes]) {
-            if (node.nodeType === 3 && !node.nodeValue.trim()) node.remove();
-          }
+          normalizeProjectionWhitespace(this.visual);
           this.normalize();
           this.capture(doc, spans);
         }

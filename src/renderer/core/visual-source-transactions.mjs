@@ -1,6 +1,8 @@
 function fingerprint(node) {
-  if (node.getAttribute('class') !== '' && !node.classList.contains('md-focus') && !node.classList.contains('md-focus-parent')) return node.outerHTML;
+  if (!node.querySelector('[data-caret-gap]') && node.getAttribute('class') !== '' &&
+      !node.classList.contains('md-focus') && !node.classList.contains('md-focus-parent')) return node.outerHTML;
   const copy = node.cloneNode(true);
+  copy.querySelectorAll('[data-caret-gap]').forEach(node => node.remove());
   copy.classList.remove('md-focus', 'md-focus-parent');
   if (!copy.className) copy.removeAttribute('class');
   return copy.outerHTML;
@@ -8,7 +10,7 @@ function fingerprint(node) {
 
 function editableNodes(root) {
   return [...root.childNodes].flatMap(node => {
-    if (node.nodeType === 1) return [node];
+    if (node.nodeType === 1) return node.hasAttribute('data-caret-gap') ? [] : [node];
     if (node.nodeType !== 3 || !node.nodeValue.trim()) return [];
     const paragraph = root.ownerDocument.createElement('p');
     paragraph.append(node.cloneNode(true));
