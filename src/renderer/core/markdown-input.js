@@ -3,6 +3,7 @@ import { ListEditingModel } from './list-editing-model.js';
 import { TableEditingModel } from './table-editing-model.js';
 import { describeBlockTransform, matchInlineShortcut, parseTableHeaderCells } from './markdown-input-rules.js';
 import { clipboardToMarkdown } from './markdown-paste.mjs';
+import { listItemContent } from './list-item-content.js';
 
 const BLOCK_SELECTOR = 'p,div,h1,h2,h3,h4,h5,h6,blockquote,li,pre,th,td';
 const INSERT_INPUT_TYPES = new Set([
@@ -115,41 +116,7 @@ export class MarkdownInputController {
     this.editor.querySelectorAll('li').forEach(item => this.listItemContent(item, true));
   }
 
-  listItemContent(item, create = false) {
-    if (!item || item.tagName !== 'LI') return item;
-    let content = [...item.children].find(node => node.matches?.('[data-list-content]'));
-    if (!create) return content || item;
-    const selection = window.getSelection();
-    const caretWasOnItem = selection.rangeCount && selection.anchorNode === item;
-    const caretWasAtEnd = caretWasOnItem && selection.anchorOffset > 0;
-    const nestedLists = [...item.children].filter(node => /^(UL|OL)$/.test(node.tagName));
-    const listGaps = [...item.children].filter(node => node.matches?.('[data-list-gap]'));
-    const ownNodes = [...item.childNodes].filter(node => node !== content && !nestedLists.includes(node) && !listGaps.includes(node));
-    const checkboxHosts = [...(content ? [content] : []), ...ownNodes].filter(node => node.nodeType === Node.ELEMENT_NODE);
-    const checkbox = checkboxHosts.map(node => node.matches?.('input[type="checkbox"]') ? node : node.querySelector?.('input[type="checkbox"]')).find(Boolean);
-    if (!content) { content = document.createElement('span'); content.dataset.listContent = ''; }
-    const anchor = nestedLists[0] || null;
-    const contentBeforeAnchor = !anchor || Boolean(content.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING);
-    if (content.parentElement !== item || !contentBeforeAnchor) item.insertBefore(content, anchor);
-    if (checkbox) {
-      checkbox.removeAttribute('disabled');
-      if (checkbox.parentElement !== item || checkbox.nextSibling !== content) item.insertBefore(checkbox, content);
-    }
-    ownNodes.forEach(node => {
-      if (node === checkbox) return;
-      if (node.nodeType === Node.ELEMENT_NODE && ['P', 'DIV'].includes(node.tagName)) {
-        if (content.childNodes.length && node.childNodes.length) content.append(document.createElement('br'), document.createElement('br'));
-        while (node.firstChild) {
-          if (node.firstChild === checkbox) node.firstChild.remove();
-          else content.append(node.firstChild);
-        }
-        node.remove();
-      } else content.append(node);
-    });
-    if (!content.textContent && !content.querySelector('img')) content.innerHTML = '<br>';
-    if (caretWasOnItem) this.placeCaret(content, !caretWasAtEnd);
-    return content;
-  }
+  listItemContent(item, create = false) { return listItemContent(item, create); }
 
   hasStableCaret() {
     const selection = window.getSelection();
@@ -327,6 +294,7 @@ export class MarkdownInputController {
     const tail = tailRange.extractContents();
     const paragraph = document.createElement('p');
     paragraph.append(tail);
+    if (block.parentElement?.tagName === 'LI') paragraph.dataset.listGap = '';
     if (!block.textContent && !block.querySelector('img')) block.innerHTML = '<br>';
     if (!paragraph.textContent && !paragraph.querySelector('img')) paragraph.innerHTML = '<br>';
     this.insertAfter(block, paragraph);
@@ -477,7 +445,7 @@ export class MarkdownInputController {
     const cell = block?.closest('td,th');
     if (!cell) {
       const item = block?.closest('li');
-      if (item) this.listEditing.handleTab(item, event.shiftKey);
+      if (item && block.tagName === 'LI') this.listEditing.handleTab(item, event.shiftKey);
       else if (!event.shiftKey) this.insertTabCharacter();
       this.handleInput();
       return true;
@@ -487,6 +455,7 @@ export class MarkdownInputController {
 
   tableContext(node = null) { return this.tableEditing.context(node); }
   activateTableCell(node) { return this.tableEditing.activateCell(node?.closest?.('th,td')) || false; }
+  restoreTableToolbarCell() { return this.tableEditing.restoreToolbarCell(); }
   executeTableCommand(command, value = null) { return this.tableEditing.execute(command, value); }
 
   async handlePaste(event) {
@@ -494,10 +463,12 @@ export class MarkdownInputController {
     return this.pasteContent(event.clipboardData.getData('text/plain'), event.clipboardData.getData('text/html'));
   }
 
-  async pasteContent(text, html = '', plain = false) {
+  async pasteContent(text, html = '', plain = false, intent = null) {
     if (this.composing) return;
+    if (intent && !this.hooks.isEditCurrent(intent)) return;
     if (!this.hasStableCaret()) this.ensureCaretBlock();
-    const transaction = this.hooks.captureTransaction?.();
+    intent ||= this.hooks.captureEdit?.();
+    if (!intent) return;
     if (this.tableEditing.pasteMatrix(text)) return;
     const selection = window.getSelection();
     const savedRange = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
@@ -505,12 +476,12 @@ export class MarkdownInputController {
     const inCode = Boolean(this.currentBlock()?.closest('pre'));
     const literalContext = Boolean(this.currentBlock()?.closest('pre,td,th'));
     const safeHtml = html && !plain && !inCode ? await window.inkdown.sanitizeHtml(html) : '';
-    if (transaction && !this.hooks.isTransactionCurrent?.(transaction)) return;
+    if (!this.hooks.isEditCurrent(intent)) return;
     if (!plain && !literalContext) {
       const markdown = clipboardToMarkdown(text, safeHtml, html => this.hooks.decodeClipboard?.(html));
-      if (markdown != null) return this.hooks.onMarkdownPaste?.(markdown, savedRange);
+      if (markdown != null) return this.hooks.onMarkdownPaste?.(markdown, savedRange, intent);
     }
-    if (savedRange && this.editor.contains(savedRange.commonAncestorContainer)) { selection.removeAllRanges(); selection.addRange(savedRange); }
+    this.caretModel.gaps.promote();
     // A single DOM range operation avoids Chromium's expensive multiline
     // insertText path and its extra input-triggered whole-document conversion.
     if (safeHtml) {
