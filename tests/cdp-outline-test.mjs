@@ -73,3 +73,9 @@ try{
   assert.equal(await evaluate(visible('Second repeated child')),true,'Duplicate sibling titles need separate state');
   await mkdir(new URL('../.test-artifacts/',import.meta.url),{recursive:true});
   const mode=await evaluate("location.href.includes('app.asar')?'packaged':'source'");
+  const capture=await command('Page.captureScreenshot',{format:'png'});
+  await writeFile(new URL(`../.test-artifacts/outline-${mode}.png`,import.meta.url),Buffer.from(capture.data,'base64'));
+  await evaluate("document.querySelector('#sourceModeBtn').click()");
+  assert.equal(await evaluate("document.querySelector('#sourceEditor').value"),edited,'Outline interactions must retain exact source');
+  console.log(JSON.stringify({hierarchicalCollapse:true,nestedState:true,perDocument:true,modeAndEditRetention:true,duplicateTitles:true,keyboard:true,sourceNavigation:true,visualNavigation:true,sourceUnchanged:true}));
+}finally{socket.close()}
