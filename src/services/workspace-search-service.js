@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { literalRanges, literalSearch } = require('../shared/literal-search.mjs');
 
 class WorkspaceSearchService {
   constructor({ stat, readDocument, concurrency = 4, maxResults = 200, maxCacheEntries = 512, catalogTtl = 2000, now = () => Date.now() }) {
@@ -60,29 +61,23 @@ class WorkspaceSearchService {
     return content;
   }
 
-  matches(file, content, needle, limit = this.maxResults + 1) {
+  matches(file, content, query, limit = this.maxResults + 1) {
     content = String(content || '');
     const sourceHash = createHash('sha256').update(content).digest('hex');
     const matches = [];
-    let matchIndex = 0;
+    const pattern = literalSearch(query);
     let lineStart = 0;
     const lines = content.split('\n');
     for (let lineIndex = 0; lineIndex < lines.length && matches.length < limit; lineIndex++) {
       const line = lines[lineIndex].replace(/\r$/, '');
-      const normalized = line.toLocaleLowerCase();
-      let offset = 0;
-      while (matches.length < limit) {
-        const column = normalized.indexOf(needle, offset);
-        if (column < 0) break;
+      for (const { start: column, end } of literalRanges(line, pattern, limit - matches.length)) {
         const previewStart = Math.max(0, column - 60);
         matches.push({
-          path: file.path, name: file.name, line: lineIndex + 1, column: column + 1, matchIndex,
-          start: lineStart + column, end: lineStart + column + needle.length,
-          sourceHash, matchText: line.slice(column, column + needle.length),
+          path: file.path, name: file.name, line: lineIndex + 1, column: column + 1, matchIndex: matches.length,
+          start: lineStart + column, end: lineStart + end,
+          sourceHash, matchText: line.slice(column, end),
           preview: line.slice(previewStart, previewStart + 180), previewColumn: column - previewStart
         });
-        matchIndex++;
-        offset = column + Math.max(1, needle.length);
       }
       lineStart += lines[lineIndex].length + 1;
     }
@@ -91,15 +86,14 @@ class WorkspaceSearchService {
 
   async search(files, query, requestId = 0) {
     const normalizedQuery = String(query || '').trim().slice(0, 500);
-    const needle = normalizedQuery.toLocaleLowerCase();
     const normalizedRequestId = Number.isInteger(requestId) ? requestId : 0;
-    if (!needle) return { requestId: normalizedRequestId, query: normalizedQuery, results: [], truncated: false };
+    if (!normalizedQuery) return { requestId: normalizedRequestId, query: normalizedQuery, results: [], truncated: false };
     const searchable = (files || []).filter(file => file?.path && !/\.docx$/i.test(file.path));
     const collected = [];
     for (let start = 0; start < searchable.length && collected.length <= this.maxResults; start += this.concurrency) {
       const batch = searchable.slice(start, start + this.concurrency);
       const batchMatches = await Promise.all(batch.map(async file => {
-        try { return this.matches(file, await this.content(file.path), needle); }
+        try { return this.matches(file, await this.content(file.path), normalizedQuery); }
         catch { return []; }
       }));
       for (const matches of batchMatches) collected.push(...matches);
