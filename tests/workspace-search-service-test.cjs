@@ -29,6 +29,10 @@ for (const result of first.results) {
 }
 const windowsSource = 'prefix\r\n[link](needle)\r\nvisible needle';
 const windowsMatches = service.matches({ path: 'windows.md', name: 'windows.md' }, windowsSource, 'needle');
+const unicodeSource = 'first\r\nİAB 𐐀 and [x]';
+const [unicodeMatch] = service.matches({ path: 'unicode.md', name: 'unicode.md' }, unicodeSource, 'b');
+assert.equal(unicodeSource.slice(unicodeMatch.start, unicodeMatch.end), 'B');
+assert.equal(unicodeMatch.column, 3);
 assert.equal(windowsMatches[1].start, windowsSource.lastIndexOf('needle'), 'CRLF source offsets must remain exact');
 assert.deepEqual(first.results.map(result => [result.path, result.matchIndex]), [['a.md', 0], ['a.md', 1], ['b.md', 0]]);
 assert.ok(maxReads <= 2, 'workspace search must respect bounded file-read concurrency');

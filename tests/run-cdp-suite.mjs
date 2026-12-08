@@ -98,8 +98,8 @@ async function suite(name, initialFiles = []) {
 }
 
 const suites = [
-  'cdp-new-document-latency-test', 'cdp-tab-list-test', 'cdp-user-style-test',
-  'cdp-app-menu-test', 'cdp-search-test', 'cdp-search-navigation-test', 'cdp-table-editing-test', 'cdp-paste-test', 'cdp-security-test', 'cdp-manual-save-test', 'cdp-source-range-recovery-test'
+  'cdp-new-document-latency-test', 'cdp-tab-list-test', 'cdp-list-layout-test', 'cdp-list-gap-caret-test', 'cdp-user-style-test',
+  'cdp-app-menu-test', 'cdp-outline-test', 'cdp-editor-layout-test', 'cdp-external-change-test', 'cdp-search-test', 'cdp-search-navigation-test', 'cdp-table-editing-test', 'cdp-paste-test', 'cdp-security-test', 'cdp-manual-save-test', 'cdp-source-range-recovery-test'
 ];
 const requested = process.argv[3];
 if (requested && !suites.includes(requested)) throw new Error(`Unknown suite: ${requested}`);

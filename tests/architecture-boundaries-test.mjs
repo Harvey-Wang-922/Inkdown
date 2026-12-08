@@ -14,9 +14,16 @@ for (const fragment of ['class="frontmatter"', 'id="heading-1"', 'class="documen
 assert.doesNotMatch(renderMarkdown('<script>alert(1)</script><img src="x" onerror="bad()">'), /<script|onerror/);
 assert.equal(sanitizeClipboardHtml('<p>text</p><button>copy</button><script>bad</script><svg>icon</svg>'), '<p>text</p>');
 assert.doesNotMatch(renderMarkdown('```text\na\tb\n```'), /data-md-tab/, 'code tabs must remain literal');
+const literalCode = '```text\nx == 1 && y == 2\n[^code]: KEEP_CODE_LINE\n$$\nformula\n$$\n```';
+const codeProjection = renderProjection(literalCode + '\r\n\r\nOrdinary paragraph.');
+assert.match(codeProjection.html, /x == 1 &amp;&amp; y == 2\n\[\^code\]: KEEP_CODE_LINE/);
+assert.doesNotMatch(codeProjection.html, /<mark>|class="footnotes"|class="math-block"/);
+assert.deepEqual(codeProjection.spans.map(span => span.tag), ['PRE', 'P']);
+assert.match(renderMarkdown('Inline `==literal== [^ref]` and \\==escaped==.'), /<code>==literal== \[\^ref\]<\/code> and ==escaped==/);
 const Service = require('turndown'), { gfm } = require('turndown-plugin-gfm');
 const codec = createMarkdownCodec(Service, gfm);
 const cases = [
+  ['<p>before</p><p data-caret-gap=""><br></p><p>after</p>', 'before\n\nafter'],
   ['<h2>Title</h2><p><em>italic</em> <u>under</u> <mark>light</mark></p>', '## Title\n\n*italic* <u>under</u> ==light=='],
   ['<p>a<span data-md-tab="true">\t</span>b</p>', 'a \tb'],
   ['<nav class="document-toc">generated</nav>', '[toc]'],

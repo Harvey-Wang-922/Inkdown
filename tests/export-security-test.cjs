@@ -7,6 +7,9 @@ const { localImageData, MAX_IMAGE_BYTES } = require('../src/services/local-image
 const { markdownToDocx, importDocument, buildStandaloneHtml } = require('../src/file-formats');
 
 (async () => {
+  const nested = await markdownToDocx('- Parent text\n\n  - Nested text\n\n  Following paragraph\n\n  ```text\n  Literal ==code==\n  ```\n\n- Next item\n');
+  const extracted = (await require('mammoth').extractRawText({ buffer: nested })).value;
+  assert.match(extracted, /Parent text[\s\S]*Nested text[\s\S]*Following paragraph[\s\S]*Literal ==code==[\s\S]*Next item/, extracted);
   const profiles = path.resolve(__dirname, '../.test-profiles'); await fs.mkdir(profiles, { recursive: true });
   const root = await fs.mkdtemp(path.join(profiles, 'export-security-'));
   try {
