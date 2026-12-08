@@ -95,3 +95,25 @@ try {
   assert.equal(await evaluate("document.querySelector('#externalChangeBanner').classList.contains('hidden')"), true);
   const longSource = '# Scroll original\n\n' + Array.from({ length: 120 }, (_, i) => `Paragraph ${i} stays in place.`).join('\n\n');
   await writeFile(file, longSource);
+  await waitFor(dom(`document.querySelector('#sourceEditor').value===${JSON.stringify(longSource)}`), 'long source refresh');
+  await evaluate("document.querySelector('#sourceModeBtn').click()");
+  await waitFor(dom("document.querySelectorAll('#wysiwyg > p').length===120"), 'long visual projection');
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  const before = await evaluate(`(()=>{const e=document.querySelector('#wysiwyg'),p=e.querySelectorAll('p')[60],r=document.createRange();e.focus({preventScroll:true});r.selectNodeContents(p);r.collapse(false);getSelection().removeAllRanges();getSelection().addRange(r);const pane=document.querySelector('#editorPane');pane.scrollTo({top:p.offsetTop-pane.clientHeight/2,behavior:'instant'});return pane.scrollTop})()`);
+  await writeFile(file, longSource.replace('Scroll original', 'Scroll updated'));
+  await waitFor(dom("document.querySelector('#wysiwyg h1')?.textContent==='Scroll updated'"), 'scroll-preserving refresh');
+  await waitFor(dom("getSelection().anchorNode?.parentElement?.closest('p')?.textContent==='Paragraph 60 stays in place.'"), 'caret-preserving refresh');
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  const after = await evaluate("document.querySelector('#editorPane').scrollTop");
+  assert.ok(Math.abs(after - before) <= 4, `External reload moved the viewport: ${JSON.stringify({before,after})}`);
+  await shortcut('f');
+  await waitFor(dom("document.activeElement?.id==='findInput'"), 'find focus');
+  await writeFile(file, longSource.replace('Scroll original', 'Scroll refreshed'));
+  await waitFor(dom("document.querySelector('#wysiwyg h1')?.textContent==='Scroll refreshed'"), 'non-editor focus refresh');
+  assert.equal(await evaluate("document.activeElement.id"), 'findInput', 'External reload stole find input focus');
+  console.log(JSON.stringify({ liveVisual: true, background: true, atomicReplace: true, dirtyPreserved: true, overwriteConfirmation: true, explicitReload: true, ownSaveHistory: true, deletionRecovery: true, liveSource: true, caretViewportPreserved: true, noFocusSteal: true }));
+} finally {
+  socket.close();
+  assert.ok(path.resolve(folder).startsWith(path.resolve(root) + path.sep));
+  await rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+}
