@@ -5,8 +5,8 @@ export function createMarkdownCodec(Service, gfm, { projection = true } = {}) {
   const options = { headingStyle: 'atx', bulletListMarker: '-', codeBlockStyle: 'fenced' };
   if (projection) Object.assign(options, {
     emDelimiter: '*', strongDelimiter: '**',
-    blankReplacement: (_, node) => node.nodeName === 'SPAN' && node.hasAttribute('data-md-tab')
-      ? TAB_SENTINEL : (node.isBlock ? '\n\n' : '')
+    blankReplacement: (_, node) => node.hasAttribute('data-caret-gap') ? '' :
+      node.nodeName === 'SPAN' && node.hasAttribute('data-md-tab') ? TAB_SENTINEL : (node.isBlock ? '\n\n' : '')
   });
   const service = new Service(options);
   if (gfm) service.use(gfm);
@@ -17,6 +17,7 @@ export function createMarkdownCodec(Service, gfm, { projection = true } = {}) {
   service.addRule('underline', { filter: ['u'], replacement: content => `<u>${content}</u>` });
   service.addRule('highlight', { filter: ['mark'], replacement: content => `==${content}==` });
   if (projection) {
+    service.addRule('transientCaretGap', { filter: node => node.hasAttribute('data-caret-gap'), replacement: () => '' });
     service.addRule('tabCharacter', { filter: node => node.nodeName === 'SPAN' && node.hasAttribute('data-md-tab'), replacement: () => TAB_SENTINEL });
     service.addRule('localImage', {
       filter: node => node.nodeName === 'IMG' && node.getAttribute('data-markdown-src'),
