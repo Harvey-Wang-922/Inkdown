@@ -1,6 +1,6 @@
 {
   "name": "inkdown",
-  "version": "1.0.4",
+  "version": "1.0.10",
   "description": "A clean, local-first Markdown desktop editor",
   "main": "src/main.js",
   "author": "Inkdown",
@@ -14,7 +14,7 @@
     "start": "node node_modules/electron/install.js && electron .",
     "dist": "node node_modules/electron/install.js && electron-builder --win nsis",
     "dist:signed": "node node_modules/electron/install.js && electron-builder --win nsis --config.forceCodeSigning=true",
-    "test": "node tests/source-document-engine-test.mjs && node tests/file-source-preservation-test.cjs && node tests/renderer-core-models-test.mjs && node tests/architecture-boundaries-test.mjs && node tests/editor-projection-controller-test.mjs && node tests/session-recovery-coordinator-test.mjs && node tests/workspace-search-service-test.cjs && node tests/search-result-navigation-test.mjs && node tests/document-open-coordinator-test.mjs && node tests/export-security-test.cjs && node tests/project-contract-test.cjs"
+    "test": "node tests/source-document-engine-test.mjs && node tests/file-source-preservation-test.cjs && node tests/renderer-core-models-test.mjs && node tests/architecture-boundaries-test.mjs && node tests/editor-projection-controller-test.mjs && node tests/session-recovery-coordinator-test.mjs && node tests/workspace-search-service-test.cjs && node tests/search-result-navigation-test.mjs && node tests/document-open-coordinator-test.mjs && node tests/external-file-sync-test.cjs && node tests/export-security-test.cjs && node tests/project-contract-test.cjs"
   },
   "dependencies": {
     "docx": "^9.7.1",

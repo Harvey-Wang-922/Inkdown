@@ -34,18 +34,23 @@ Inkdown is a Windows, offline-first, Typora-style Markdown desktop editor. The u
 - `src/renderer/core/list-editing-model.js`: semantic list operations and source-order-preserving DOM transitions.
 - `src/renderer/core/table-editing-model.js`: semantic table navigation, rows/columns, resize, alignment, and selection.
 - `src/renderer/core/caret-model.js`: row hit testing and caret placement.
+- `src/renderer/core/caret-gap-controller.js`: source-neutral native caret landing points in block whitespace and promotion on actual input.
 - `src/renderer/core/document-history.js`: source-only undo/redo history.
 - `src/renderer/core/editor-view-state.mjs`: transient block-relative caret/selection and viewport capture/restoration for history projection.
 - `src/renderer/core/document-transaction-gate.js`: stale async-result guard.
 - `src/renderer/core/projection-coordinator.js`: the sole owner of projection revision, loading phase, and stale-render completion.
 - `src/renderer/core/editor-projection-controller.mjs`: guarded source/visual projection installation, block normalization, source-span capture and view activation; keep DOM projection transactions out of app orchestration.
+- `src/renderer/core/projection-whitespace.js`: structural HTML formatting whitespace removal before projection normalization, preserving inline text and explicit breaks.
 - `src/renderer/core/theme-controller.mjs`: last-request-wins display palette/native-theme synchronization; never commit theme changes to document source.
 - `src/renderer/core/command-registry.js`: canonical command labels, shortcuts, keyboard resolution, and command-palette entries.
 - `src/renderer/core/document-save-coordinator.js`: per-document save serialization and close-time invalidation.
+- `src/renderer/core/external-document-controller.mjs`: guarded disk baselines, bounded rereads, conflict/missing state and external source installation; never overwrite dirty content automatically.
+- `src/services/document-file-monitor.js`: bounded metadata-only monitoring of open backing paths, stable-change notification and close-time teardown.
 - `src/renderer/core/session-restore-coordinator.js`: bounded, deduplicated, progressive active-document-first session I/O with revision cancellation.
 - `src/renderer/core/find-controller.js`: editor-scoped visual/source matching, selection, counting, and cyclic next/previous navigation.
 - `src/renderer/core/workspace-search-model.js`: stale-result cancellation and recursive file-tree filtering.
 - `src/renderer/core/workspace-search-pane.mjs`: search UI debounce/IME, grouped results, counts, clearing, and keyboard navigation.
+- `src/renderer/core/outline-pane.mjs`: heading hierarchy, per-open-document fold state, disclosure controls and outline navigation UI.
 - `src/renderer/core/document-open-coordinator.mjs`: normal file/folder open transactions, existing-document reuse, and bounded/deduplicated reads.
 - `src/services/workspace-search-service.js`: bounded concurrent workspace content search with metadata-aware caching.
 - `src/services/local-image-policy.js`: bounded in-directory verified raster-image embedding; never read arbitrary files referenced as images.
