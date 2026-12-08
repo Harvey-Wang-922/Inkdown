@@ -3,6 +3,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const mammoth = require('mammoth');
 const { marked } = require('marked');
+const { parseMarkdownDocument } = require('./services/markdown-document');
 const sanitizeHtml = require('sanitize-html');
 const TurndownService = require('turndown');
 const { gfm } = require('turndown-plugin-gfm');
@@ -96,6 +97,7 @@ function inlineRuns(tokens = [], fallback = '') {
       else if (token.type === 'em') visit(token.tokens, { ...style, italics: true });
       else if (token.type === 'del') visit(token.tokens, { ...style, strike: true });
       else if (token.type === 'codespan') runs.push(new TextRun({ text: token.text || '', font: 'Consolas', shading: { fill: 'EEEEEC' }, ...style }));
+      else if (token.type === 'footnoteReference') runs.push(new TextRun({ text: `[^${token.label}]`, ...style }));
       else if (token.type === 'br') runs.push(new TextRun({ break: 1 }));
       else if (token.type === 'link') visit(token.tokens, { ...style, color: '2766C2', underline: {} });
       else if (token.type === 'image') runs.push(new TextRun({ text: `[图片：${token.text || token.href || ''}]`, italics: true, ...style }));
@@ -108,22 +110,29 @@ function inlineRuns(tokens = [], fallback = '') {
   return runs;
 }
 
-function tokensToDocx(tokens, children, depth = 0) {
+function tokensToDocx(tokens, children, depth = 0, item = null) {
   const headingMap = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
   for (const token of tokens || []) {
     if (token.type === 'space') continue;
     if (token.type === 'heading') children.push(new Paragraph({ heading: headingMap[Math.min(5, token.depth - 1)], children: inlineRuns(token.tokens, token.text) }));
-    else if (token.type === 'paragraph' || token.type === 'text') children.push(new Paragraph({ children: inlineRuns(token.tokens, token.text), spacing: { after: 140 } }));
-    else if (token.type === 'code') children.push(new Paragraph({ children: [new TextRun({ text: token.text || '', font: 'Consolas' })], shading: { fill: 'F2F2EF' }, spacing: { before: 100, after: 140 } }));
-    else if (token.type === 'blockquote') {
-      const quoteChildren = []; tokensToDocx(token.tokens, quoteChildren, depth + 1);
-      quoteChildren.forEach(paragraph => { paragraph.options = paragraph.options || {}; children.push(paragraph); });
+    else if (token.type === 'paragraph' || token.type === 'text') {
+      const first = item && !item.marked;
+      if (first) item.marked = true;
+      const runs = inlineRuns(token.tokens, token.text);
+      if (first && item.number != null) runs.unshift(new TextRun(`${item.number}. `));
+      const listStyle = first && item.number == null ? { bullet: { level: Math.min(8, depth - 1) } }
+        : item ? { indent: { left: 360 * depth, hanging: first ? 220 : 0 } } : {};
+      children.push(new Paragraph({ children: runs, spacing: { after: item ? 70 : 140 }, ...listStyle }));
+    } else if (['code', 'mathBlock', 'frontmatter'].includes(token.type)) {
+      const runs = token.text.split('\n').map((text, index) => new TextRun({ text, break: index ? 1 : 0, font: 'Consolas' }));
+      children.push(new Paragraph({ children: runs, shading: { fill: 'F2F2EF' }, spacing: { before: 100, after: 140 } }));
+    } else if (token.type === 'footnoteDefinition') {
+      children.push(new Paragraph({ children: [new TextRun(`[^${token.label}]: `), ...inlineRuns(token.tokens)] }));
+    } else if (token.type === 'blockquote') {
+      tokensToDocx(token.tokens, children, depth);
     } else if (token.type === 'list') {
-      token.items.forEach((item, index) => children.push(new Paragraph({
-        children: [...(token.ordered ? [new TextRun(`${Number(token.start || 1) + index}. `)] : []), ...inlineRuns(item.tokens?.[0]?.tokens, item.text)],
-        ...(token.ordered ? { indent: { left: 360 * (depth + 1), hanging: 220 } } : { bullet: { level: Math.min(8, depth) } }),
-        spacing: { after: 70 }
-      })));
+      token.items.forEach((entry, index) => tokensToDocx(entry.tokens, children, depth + 1,
+        { number: token.ordered ? Number(token.start || 1) + index : null, marked: false }));
     } else if (token.type === 'table') {
       const rows = [token.header, ...token.rows].map(row => new TableRow({ children: row.map(cell => new TableCell({ children: [new Paragraph({ children: inlineRuns(cell.tokens, cell.text) })] })) }));
       children.push(new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE }, borders: { top: { style: BorderStyle.SINGLE, size: 1 }, bottom: { style: BorderStyle.SINGLE, size: 1 }, left: { style: BorderStyle.SINGLE, size: 1 }, right: { style: BorderStyle.SINGLE, size: 1 }, insideHorizontal: { style: BorderStyle.SINGLE, size: 1 }, insideVertical: { style: BorderStyle.SINGLE, size: 1 } } }));
@@ -134,7 +143,7 @@ function tokensToDocx(tokens, children, depth = 0) {
 
 async function markdownToDocx(markdown, title = 'Inkdown 文档') {
   const children = [];
-  tokensToDocx(marked.lexer(String(markdown || '')), children);
+  tokensToDocx(parseMarkdownDocument(markdown).tokens, children);
   if (!children.length) children.push(new Paragraph(''));
   const document = new Document({ creator: 'Inkdown', title, sections: [{ properties: {}, children }] });
   return Packer.toBuffer(document);
