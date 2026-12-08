@@ -48,3 +48,23 @@ try {
   assert.deepEqual(await evaluate("[...document.querySelectorAll('#wysiwyg > ul > li:first-child > p')].map(p=>p.textContent)"), ['First bold and italic paragraph.', 'Second paragraph.'], 'Intentional paragraphs must stay distinct');
   assert.ok(await evaluate("[...document.querySelectorAll('#wysiwyg [data-list-content]')].some(n=>n.textContent.includes('line one')&&n.querySelector('br'))"),'Explicit Markdown hard breaks must remain editable');
   const equivalent=await evaluate(`(async()=>{const {normalizeProjectionWhitespace}=await import('./core/projection-whitespace.js');const html=await window.inkdown.renderMarkdown(${JSON.stringify(fixtures[0])});const a=document.createElement('div'),b=document.createElement('div');a.innerHTML=html;b.innerHTML=html.replace(/\\n(?=<)/g,'');normalizeProjectionWhitespace(a);normalizeProjectionWhitespace(b);return a.innerHTML===b.innerHTML})()`);
+  assert.equal(equivalent,true,'Pretty and compact HTML must have identical projection semantics');
+  await evaluate("document.querySelector('#wysiwyg').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#sourceModeBtn').click()");
+  assert.equal(await evaluate("document.querySelector('#sourceEditor').value"),preserved,'No-op normalization must preserve original source bytes');
+  const ordered = '- Parent intro\n\n  - Child text\n\n  After child\n\n  > Quote block\n\n  ```text\n  Code block\n  ```\n';
+  await evaluate(`(()=>{const s=document.querySelector('#sourceEditor');s.value=${JSON.stringify(ordered)};s.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#sourceModeBtn').click()})()`);
+  await evaluate(`(async()=>{for(let i=0;i<150&&!document.querySelector('#wysiwyg li pre');i++)await new Promise(r=>setTimeout(r,20));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))})()`);
+  const blocks = await evaluate("[...document.querySelector('#wysiwyg > ul > li').children].map(n=>n.tagName)");
+  assert.deepEqual(blocks, ['SPAN', 'UL', 'P', 'BLOCKQUOTE', 'PRE'], 'A list item must project every block in source order');
+  await evaluate("(()=>{const e=document.querySelector('#wysiwyg'),n=e.querySelector('[data-list-content]');e.focus();getSelection().collapse(n,n.childNodes.length)})()");
+  await command('Input.insertText', { text: '!' });
+  await evaluate("document.querySelector('#sourceModeBtn').click()");
+  assert.match(await evaluate("document.querySelector('#sourceEditor').value"), /Parent intro![\s\S]*Child text[\s\S]*After child[\s\S]*Quote block[\s\S]*Code block/, 'Editing a list must preserve all member blocks in order');
+  const literal = '```text\nx == 1 && y == 2\n[^code]: KEEP_CODE_LINE\n```\n\nPlain paragraph\n';
+  await evaluate(`(()=>{const s=document.querySelector('#sourceEditor');s.value=${JSON.stringify(literal)};s.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#sourceModeBtn').click()})()`);
+  await evaluate(`(async()=>{const e=document.querySelector('#wysiwyg');for(let i=0;i<150&&!e.querySelector(':scope > p');i++)await new Promise(r=>setTimeout(r,20));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const p=e.querySelector(':scope > p');e.focus();getSelection().collapse(p,p.childNodes.length)})()`);
+  await command('Input.insertText', { text: '!' });
+  await evaluate("document.querySelector('#sourceModeBtn').click()");
+  assert.equal(await evaluate("document.querySelector('#sourceEditor').value"), literal.replace('Plain paragraph', 'Plain paragraph!'), 'Editing another block must retain the exact fenced code source');
+  console.log(JSON.stringify({compactAndLooseLists:true,taskLists:true,noPhantomLines:true,boundedSpacing:true,codeAndInlineWhitespace:true,intentionalBreaks:true,formattingIndependent:true,exactSource:true,orderedListBlocks:true,literalCodePreservedAfterEdit:true}));
+}finally{socket.close()}
