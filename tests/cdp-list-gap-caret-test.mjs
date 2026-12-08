@@ -68,3 +68,54 @@ try {
     { source: '- Parent heading\n\n  1. First child\n\n  2. Second child\n', selector: '#wysiwyg ol > li:nth-child(2) > [data-list-content]', before: 'Second child' },
     { source: '> First quote paragraph.\n>\n> Second quote paragraph.\n', selector: '#wysiwyg blockquote > p:last-child' }
   ];
+  for (const fixture of fixtures) {
+    const point = await evaluate(`(async()=>{
+      const source=document.querySelector('#sourceEditor'),button=document.querySelector('#sourceModeBtn');
+      if(source.classList.contains('hidden'))button.click();
+      source.value=${JSON.stringify(fixture.source)};source.dispatchEvent(new Event('input',{bubbles:true}));button.click();
+      for(let i=0;i<100&&!document.querySelector(${JSON.stringify(fixture.selector)});i++)await new Promise(r=>setTimeout(r,20));
+      let style=document.querySelector('#gap-test-style');if(!style){style=document.createElement('style');style.id='gap-test-style';document.head.append(style)}
+      style.textContent='#wysiwyg p,#wysiwyg ol {margin-block:3em}';
+      await new Promise(r=>setTimeout(r,320)); // End the fixture's source typing history group.
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const next=document.querySelector(${JSON.stringify(fixture.selector)}),r=next.getBoundingClientRect();
+      const bottoms=[...document.querySelectorAll('#wysiwyg [data-list-content],#wysiwyg > p,#wysiwyg h1,#wysiwyg blockquote > p')].filter(n=>n!==next).map(n=>{const a=document.createRange();a.selectNodeContents(n);return a.getBoundingClientRect().bottom}).filter(y=>y<=r.top);
+      // The layout is configurable: target the actual gap centre, not a fixed
+      // offset that can land in typographic leading after spacing changes.
+      return {x:r.left+8,y:(Math.max(...bottoms)+r.top)/2,nextTop:r.top};
+    })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await command('Input.dispatchMouseEvent', { type, x:point.x,y:point.y, button: 'left', clickCount: 1 });
+    const landing = await evaluate(`(()=>{const s=getSelection(),p=document.querySelector('[data-caret-gap]'),r=p?.getBoundingClientRect();return {inside:Boolean(p?.contains(s.anchorNode)),top:r?.top,bottom:r?.bottom}})()`);
+    assert.ok(landing.inside && landing.top <= point.y && landing.bottom >= point.y, `Generic gap landing: ${JSON.stringify({fixture,point,landing})}`);
+    const nextTop = await evaluate(`document.querySelector(${JSON.stringify(fixture.selector)}).getBoundingClientRect().top`);
+    assert.ok(Math.abs(nextTop-point.nextTop)<1, `Positioning a caret must not move existing text: ${JSON.stringify({point,nextTop})}`);
+    if (fixture.before === 'Second child') {
+      await mkdir(new URL('../.test-artifacts/', import.meta.url), {recursive:true});
+      const capture = await command('Page.captureScreenshot', {format:'png'});
+      await writeFile(new URL('../.test-artifacts/caret-gap-landing.png',import.meta.url),Buffer.from(capture.data,'base64'));
+    }
+    if (fixture.source.startsWith('#')) await command('Input.imeSetComposition', {text:'INSERTED_AT_GAP',selectionStart:15,selectionEnd:15});
+    await command('Input.insertText', { text: 'INSERTED_AT_GAP' });
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-caret-gap]'))"), false, 'Typing promotes the temporary landing point');
+    assert.equal(await evaluate("getSelection().anchorNode?.textContent.includes('INSERTED_AT_GAP')"), true, 'Typing stays in the landing paragraph');
+    const inputRect = await evaluate(`(()=>{const s=getSelection(),r=document.createRange();r.selectNodeContents(s.anchorNode);const b=r.getBoundingClientRect();return {top:b.top,bottom:b.bottom}})()`);
+    assert.ok(inputRect.top <= point.y && inputRect.bottom >= point.y, `Typing must remain on the clicked line: ${JSON.stringify({fixture,point,landing,inputRect})}`);
+    if (fixture.before === 'Second child') {
+      const atEnd = await evaluate("(()=>{const s=getSelection(),p=s.anchorNode?.nodeType===1?s.anchorNode:s.anchorNode.parentElement,r=document.createRange();r.selectNodeContents(p);r.setStart(s.anchorNode,s.anchorOffset);return r.toString()===''})()");
+      assert.equal(atEnd,true,'Native input caret must end after inserted text');
+      for (const type of ['keyDown','keyUp']) await command('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+      await command('Input.insertText',{text:'CONTINUATION'});
+    }
+    await evaluate("document.querySelector('#sourceModeBtn').click()");
+    const edited = await evaluate("document.querySelector('#sourceEditor').value");
+    assert.equal(edited.replaceAll('\\_', '_').split('INSERTED_AT_GAP').length, 2, `Input is committed exactly once: ${edited}`);
+    assert.ok(edited.replaceAll('\\_', '_').indexOf('INSERTED_AT_GAP') < edited.indexOf(fixture.before || (fixture.source.includes('First child') ? 'First child' : 'Second')), 'Input must retain source order at the clicked gap');
+    if (fixture.before) assert.ok(edited.indexOf('CONTINUATION') > edited.replaceAll('\\_', '_').indexOf('INSERTED_AT_GAP') && edited.indexOf('CONTINUATION') < edited.indexOf('Second child'), 'Enter in a continuation must preserve list source order');
+    await evaluate("document.querySelector('#sourceEditor').focus()");
+    await command('Input.dispatchKeyEvent', {type:'keyDown',key:'z',code:'KeyZ',windowsVirtualKeyCode:90,modifiers:2});
+    await command('Input.dispatchKeyEvent', {type:'keyUp',key:'z',code:'KeyZ',windowsVirtualKeyCode:90,modifiers:2});
+    await evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
+    assert.equal(await evaluate("document.querySelector('#sourceEditor').value"), fixture.source, 'Undo restores exact original source');
+  }
+  console.log(JSON.stringify({ nestedListGap: true, markerSide: true, farWhitespace: true, nativeClicks: points.length * 5, genericGapInput: fixtures.length, outsideParagraph: true, sourceUnchanged: true }));
+} finally { socket.close(); }
