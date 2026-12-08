@@ -78,3 +78,13 @@ const deferred = () => { let resolve, reject; const promise = new Promise((a, b)
   assert.equal(store.serializeSession(null).dirtyFiles[0].content, 'retained clean source', 'Missing clean files need private recovery content');
   const saveMissing = deferred(); read = () => saveMissing.promise;
   const staleSave = controller.prepareSave(retained); docs = []; controller.sync(); saveMissing.reject(missing);
+  assert.equal((await staleSave).stale, true, 'A missing-file error must still reject a closed-document save check');
+
+  let activeReads = 0, maxReads = 0;
+  docs = Array.from({ length: 20 }, (_, id) => ({ id: id + 10, path: path.resolve(`file-${id}.md`), content: 'clean', dirty: false }));
+  read = async file => { activeReads++; maxReads = Math.max(maxReads, activeReads); await new Promise(resolve => setImmediate(resolve)); activeReads--; return { path: file, content: 'clean' }; };
+  controller.sync(); await idle(); assert.ok(maxReads <= 4, 'Initial/background reload reads must remain bounded');
+  docs = []; controller.sync();
+  console.log(JSON.stringify({ metadataOnly: true, stableChanges: true, replacementAndRecreation: true, staleWatchDiscarded: true,
+    cleanReload: true, dirtyProtected: true, ownSaveBaseline: true, busyDeferred: true, revisionModeAndCloseGuards: true, boundedReads: true }));
+})().catch(error => { console.error(error); process.exitCode = 1; });
