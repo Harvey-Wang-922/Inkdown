@@ -21,6 +21,12 @@ contextBridge.exposeInMainWorld('inkdown', {
   },
   openFolder: () => ipcRenderer.invoke('open-folder'),
   readFile: (filePath) => ipcRenderer.invoke('read-file', filePath),
+  watchDocumentFiles: paths => ipcRenderer.invoke('watch-document-files', paths),
+  onDocumentFileChanged: callback => {
+    const listener = (_event, filePath) => callback(filePath);
+    ipcRenderer.on('document-file-changed', listener);
+    return () => ipcRenderer.removeListener('document-file-changed', listener);
+  },
   loadFolder: (folderPath) => ipcRenderer.invoke('load-folder', folderPath),
   searchFolder: (folderPath, query, requestId) => ipcRenderer.invoke('search-folder', folderPath, query, requestId),
   createFile: (folderPath, name) => ipcRenderer.invoke('create-file', folderPath, name),

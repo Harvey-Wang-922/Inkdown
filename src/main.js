@@ -9,6 +9,7 @@ const { IMPORT_EXTENSIONS, MARKDOWN_EXTENSIONS, importDocument } = require('./fi
 const { ExportService } = require('./services/export-service');
 const { ExternalOpenCoordinator } = require('./services/external-open-coordinator');
 const { WorkspaceSearchService } = require('./services/workspace-search-service');
+const { DocumentFileMonitor } = require('./services/document-file-monitor');
 const { createMarkdownCodec } = require('./shared/markdown-codec.mjs');
 const { normalizeTheme, nativeThemeSource } = require('./shared/theme-policy.mjs');
 const USER_STYLE_TEMPLATE_PATH = path.join(__dirname, 'assets', 'custom.css');
@@ -131,7 +132,8 @@ function createWindow() {
     event.preventDefault();
     if (!recoveryClosePending) requestRecoveryClose();
   });
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('focus', () => { void documentFileMonitor.check(); });
+  mainWindow.on('closed', () => { documentFileMonitor.setPaths([]); mainWindow = null; });
 }
 
 handleTrusted('complete-recovery-close', (_, success, generation) => {
@@ -146,6 +148,14 @@ async function readDocument(filePath) {
 }
 
 const workspaceSearch = new WorkspaceSearchService({ stat: filePath => fs.stat(filePath), readDocument, concurrency: 4, maxResults: 200 });
+const documentFileMonitor = new DocumentFileMonitor({
+  stat: filePath => fs.stat(filePath),
+  changed: filePath => {
+    workspaceSearch.invalidate(filePath);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('document-file-changed', filePath);
+  }
+});
+handleTrusted('watch-document-files', (_, paths) => documentFileMonitor.setPaths(paths));
 
 async function collectMarkdown(dir, base = dir, depth = 0) {
   if (depth > 8) return [];
