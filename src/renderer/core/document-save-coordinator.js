@@ -8,6 +8,8 @@ export class DocumentSaveCoordinator {
     return this.epochs.get(doc) || 0;
   }
 
+  isSaving(doc) { return this.tails.has(doc); }
+
   isCurrent(doc, epoch) {
     return Boolean(doc) && this.epoch(doc) === epoch;
   }

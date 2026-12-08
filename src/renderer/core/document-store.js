@@ -66,7 +66,7 @@ export class DocumentStore {
 
   serializeSession(folderPath) {
     const drafts = this.docs.filter(doc => !doc.path && (doc.content || doc.dirty));
-    const dirtyFiles = this.docs.filter(doc => doc.path && doc.dirty).map(doc => ({
+    const dirtyFiles = this.docs.filter(doc => doc.path && (doc.dirty || doc.recoveryRequired)).map(doc => ({
       path: doc.path, name: doc.name, content: doc.content, sourcePath: doc.sourcePath,
       importedFormat: doc.importedFormat
     }));
@@ -86,6 +86,7 @@ export const defaultSettings = {
   fontFamily: 'system',
   fontSize: 17,
   lineHeight: 1.8,
+  contentLayout: 'fluid',
   contentWidth: 820,
   spellcheck: true,
   sidebarMode: 'files',
@@ -98,7 +99,13 @@ export function loadSettings() {
   try {
     const stored = JSON.parse(localStorage.getItem('inkdown.settings') || '{}');
     // Removed preferences must not be reintroduced by an older installation.
-    return Object.fromEntries(Object.entries(defaultSettings).map(([key, value]) => [key, stored?.[key] ?? value]));
+    const settings = Object.fromEntries(Object.entries(defaultSettings).map(([key, value]) => [key, stored?.[key] ?? value]));
+    if (!['fluid', 'fixed'].includes(stored?.contentLayout)) {
+      // Retain a legacy custom width; the former default adopts the adaptive layout.
+      settings.contentLayout = Number.isFinite(stored?.contentWidth) && stored.contentWidth > 0 && stored.contentWidth !== defaultSettings.contentWidth
+        ? 'fixed' : 'fluid';
+    }
+    return settings;
   }
   catch { return { ...defaultSettings }; }
 }
