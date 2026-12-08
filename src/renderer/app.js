@@ -23,6 +23,8 @@ import { SourceEditingController } from './core/source-editing-model.mjs';
 import { VisualSourceTransactions } from './core/visual-source-transactions.mjs';
 import { SessionRecoveryStorage, SessionRecoveryCoordinator } from './core/session-recovery-storage.mjs';
 import { ThemeController } from './core/theme-controller.mjs';
+import { ExternalDocumentController } from './core/external-document-controller.mjs';
+import { OutlinePane } from './core/outline-pane.mjs';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -76,6 +78,14 @@ const els = {
 };
 
 let appMenu;
+const outlinePane = new OutlinePane(els.outline, (doc, item) => {
+  if (doc !== activeDoc()) return;
+  if (state.sourceMode) {
+    const lines = els.source.value.split('\n');
+    const offset = lines.slice(0, item.line - 1).reduce((sum, line) => sum + line.length + 1, 0);
+    els.source.focus(); els.source.setSelectionRange(offset, offset + lines[item.line - 1].length);
+  } else item.node?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
 const themeController = new ThemeController({
   root: document.documentElement, body: document.body,
   setNativeTheme: theme => window.inkdown.setTheme(theme),
@@ -115,13 +125,13 @@ const searchPane = new WorkspaceSearchPane({
 
 const inputController = new MarkdownInputController(els.wysiwyg, {
   onInput: block => visualChanged(block),
-  onMarkdownPaste: (text, range) => pasteMarkdown(text, range),
+  onMarkdownPaste: pasteMarkdown,
   decodeClipboard: html => markdownCodec.toMarkdown(html),
   onSelectionChange: (block, selection) => selectionChanged(block, selection),
   onToc: node => renderToc(node),
   onKeydown: event => editorKeydown(event),
-  captureTransaction: () => transactionGate.capture(),
-  isTransactionCurrent: transaction => transactionGate.isCurrent(transaction)
+  captureEdit,
+  isEditCurrent
 });
 const editorProjection = new EditorProjectionController({
   coordinator: projection, render: source => window.inkdown.renderProjection(source),
@@ -142,8 +152,55 @@ const editorProjection = new EditorProjectionController({
   }
 });
 
+let sourceComposingId = null;
+const externalFiles = new ExternalDocumentController({
+  documents: () => store.docs,
+  read: filePath => window.inkdown.readFile(filePath),
+  watch: paths => window.inkdown.watchDocumentFiles(paths),
+  context: doc => doc === activeDoc() ? `${state.sourceMode}:${projection.revision}` : 'background',
+  busy: doc => document.body.inert || saveCoordinator.isSaving(doc) ||
+    (doc === activeDoc() && ((state.sourceMode && sourceComposingId === doc.id) || inputController.composing || projection.loading)),
+  apply: applyExternalDocument,
+  changed: () => { updateExternalBanner(); updateStatus(); schedulePersistSession(); }
+});
+
+function updateExternalBanner() {
+  const status = externalFiles.state(activeDoc());
+  $('#externalChangeBanner').classList.toggle('hidden', !status);
+  $('#externalReloadBtn').classList.toggle('hidden', status?.kind === 'missing');
+  $('#externalChangeMessage').textContent = !status ? '' : status.kind === 'changed'
+    ? '磁盘文件与当前编辑内容不同，当前内容已保留。'
+    : status.kind === 'missing' ? '文件已被移动或删除，当前内容已保留。' : `暂时无法检查磁盘文件：${status.message}`;
+}
+
+async function applyExternalDocument(doc, content) {
+  const active = doc === activeDoc(), editor = active ? currentEditor() : null;
+  const view = active ? captureEditorView(editor, els.pane, state.sourceMode) : null;
+  const focused = active && (document.activeElement === editor || editor.contains(document.activeElement));
+  sourceEngine.commitSource(doc, content, false, 'external-file');
+  doc.dirty = false;
+  documentHistory.cancel(doc); doc.history = []; doc.historyIndex = -1;
+  documentHistory.ensure(doc, content);
+  if (active) await renderActive({ scrollTop: view.scrollTop, activate: () => {
+    if (focused) restoreEditorView(editor, els.pane, view);
+    else {
+      els.pane.scrollTo({ top: view.scrollTop, left: view.scrollLeft, behavior: 'instant' });
+      editor.scrollTo({ top: view.editorScrollTop, left: view.editorScrollLeft, behavior: 'instant' });
+    }
+  } });
+  renderTabs(); updateStatus(); schedulePersistSession();
+}
+
 function activeDoc() { return store.active; }
 function currentEditor() { return state.sourceMode ? els.source : els.wysiwyg; }
+function captureEdit() {
+  if (projection.loading || document.body.inert || inputController.composing || sourceComposingId) return null;
+  return transactionGate.captureEdit(currentEditor(), { source: state.sourceMode });
+}
+function isEditCurrent(intent) {
+  return !projection.loading && !document.body.inert && !inputController.composing && !sourceComposingId
+    && transactionGate.isEditCurrent(intent);
+}
 
 function createDocument(data = {}) {
   const doc = store.create(data, false);
@@ -238,10 +295,13 @@ function visualChanged(block) {
   refreshFind();
 }
 
-async function pasteMarkdown(text, range) {
+async function pasteMarkdown(text, range, intent) {
   const doc = activeDoc();
-  if (!doc || projection.loading || state.sourceMode) return;
+  if (!doc || !isEditCurrent(intent)) return;
   try {
+    const pastedHtml = await window.inkdown.renderMarkdown(text);
+    if (!isEditCurrent(intent)) return;
+    inputController.caretModel.gaps.promote();
     const scrollTop = els.pane.scrollTop;
     const prefix = range.cloneRange();
     prefix.selectNodeContents(els.wysiwyg);
@@ -256,13 +316,9 @@ async function pasteMarkdown(text, range) {
     if (!sourceEngine.commitSource(doc, source, true, 'markdown-paste')) return;
     documentHistory.schedule(doc, () => doc.content);
     renderTabs(); updateStatus(); schedulePersistSession();
-    const revision = doc.sourceRevision;
-    const transaction = transactionGate.capture();
-    const pastedHtml = await window.inkdown.renderMarkdown(text);
-    if (!transactionGate.isCurrent(transaction) || activeDoc() !== doc || doc.sourceRevision !== revision || state.sourceMode) return;
     const fragment = document.createElement('div'); fragment.innerHTML = pastedHtml;
     await renderActive({ scrollTop, activate: () => restoreClipboardCaret(els.wysiwyg, prefixLength + fragment.textContent.trimEnd().length) });
-  } catch (error) { toast(`粘贴失败：${error.message}`); }
+  } catch (error) { if (doc === activeDoc()) toast(`粘贴失败：${error.message}`); }
 }
 
 function sourceChanged() {
@@ -272,16 +328,16 @@ function sourceChanged() {
   if (!sourceEngine.commitSource(doc, els.source.value, true)) return false;
   documentHistory.schedule(doc, () => doc.content);
   renderTabs(); updateStatus();
+  scheduleOutline();
   schedulePersistSession();
   refreshFind();
   return true;
 }
 
-async function pasteSourceClipboard(text, html = '', plain = false) {
-  const transaction = transactionGate.capture();
-  const start = els.source.selectionStart, end = els.source.selectionEnd;
+async function pasteSourceClipboard(text, html = '', plain = false, intent = captureEdit()) {
+  if (!isEditCurrent(intent)) return;
   const safeHtml = html && !plain ? await window.inkdown.sanitizeHtml(html) : '';
-  if (!transactionGate.isCurrent(transaction) || !state.sourceMode || els.source.selectionStart !== start || els.source.selectionEnd !== end) return;
+  if (!isEditCurrent(intent)) return;
   const markdown = plain ? null : clipboardToMarkdown(text, safeHtml, html => markdownCodec.toMarkdown(html));
   documentHistory.cancel(activeDoc());
   sourceEditing.insert(markdown ?? text);
@@ -346,17 +402,26 @@ async function saveDocument(doc = activeDoc(), as = false) {
   if (doc === activeDoc()) await flushEditor();
   const savedContent = doc.content;
   const savedRevision = doc.sourceRevision || 0;
+  const savedPath = doc.path;
   return saveCoordinator.run(doc, async isCurrent => {
+    if (doc.path !== savedPath) return null;
     let result;
     try {
+      if (!as && doc.path) {
+        const check = await externalFiles.prepareSave(doc);
+        if (!isCurrent()) return null;
+        if (check.stale) { toast('文档状态已变化，请再次保存'); return null; }
+        if (check.conflict && !confirm(`“${doc.name}”的磁盘版本与当前内容不同。确定用当前内容覆盖磁盘版本吗？`)) return null;
+      }
       result = as || !doc.path ? await window.inkdown.saveFileAs(doc.name, savedContent) : await window.inkdown.saveFile(doc.path, savedContent);
     } catch (error) {
       if (isCurrent()) toast(`保存失败：${error.message}`);
       return null;
     }
-    if (!result || !isCurrent()) return null;
+    if (!result || !isCurrent() || doc.path !== savedPath) return null;
     doc.path = result.path; doc.name = result.name;
     doc.dirty = doc.content !== savedContent || (doc.sourceRevision || 0) !== savedRevision;
+    externalFiles.saved(doc, savedContent);
     addRecentFile(doc); renderRecentFiles(); renderTabs(); updateStatus(); persistSession();
     toast(doc.dirty ? '已保存此前版本，当前修改尚未保存' : '已保存');
     return result;
@@ -366,7 +431,7 @@ async function saveDocument(doc = activeDoc(), as = false) {
 async function closeDocument(id) {
   const doc = store.docs.find(item => item.id === id);
   if (!doc) return;
-  if (doc.dirty && !confirm(`“${doc.name}”尚未保存，确定关闭吗？`)) return;
+  if ((doc.dirty || externalFiles.state(doc)?.kind === 'missing') && !confirm(`“${doc.name}”尚未保存，确定关闭吗？`)) return;
   documentHistory.cancel(doc);
   saveCoordinator.cancel(doc);
   store.close(id);
@@ -380,6 +445,7 @@ async function reopenClosed() {
 }
 
 function renderTabs() {
+  externalFiles.sync(); updateExternalBanner();
   els.tabs.innerHTML = '';
   store.docs.forEach(doc => {
     const tab = document.createElement('div');
@@ -521,31 +587,24 @@ function toggleSidebar(forceOpen = null) {
 function scheduleOutline() { clearTimeout(state.outlineTimer); state.outlineTimer = setTimeout(renderOutline, 120); }
 
 function getHeadings() {
-  if (state.sourceMode) {
-    return activeDoc()?.content.split(/\r?\n/).map((line, index) => {
+  const sourceHeadings = activeDoc()?.content.split(/\r?\n/).map((line, index) => {
       const match = line.match(/^(#{1,6})\s+(.+)/); return match ? { level: match[1].length, text: match[2], line: index + 1 } : null;
     }).filter(Boolean) || [];
-  }
-  return [...els.wysiwyg.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((node, index) => {
+  if (state.sourceMode) return sourceHeadings;
+  const visualHeadings = [...els.wysiwyg.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((node, index) => {
     node.id ||= `inkdown-heading-${index + 1}`;
     return { level: Number(node.tagName.slice(1)), text: node.textContent || '未命名标题', node, id: node.id };
   });
+  if (sourceHeadings.length === visualHeadings.length && sourceHeadings.every((item, index) => item.level === visualHeadings[index].level)) {
+    visualHeadings.forEach((item, index) => { item.identity = sourceHeadings[index].text; });
+  }
+  return visualHeadings;
 }
 
 function renderOutline() {
+  if (projection.loading) return;
   const headings = getHeadings();
-  els.outline.innerHTML = '';
-  if (!headings.length) { els.outline.innerHTML = '<div class="empty-side">当前文档还没有标题。</div>'; refreshTocs([]); return; }
-  headings.forEach(item => {
-    const link = document.createElement('a'); link.className = `outline-item level-${item.level}`; link.textContent = item.text;
-    link.onclick = () => {
-      if (state.sourceMode) {
-        const lines = els.source.value.split('\n'); const offset = lines.slice(0, item.line - 1).reduce((sum, line) => sum + line.length + 1, 0);
-        els.source.focus(); els.source.setSelectionRange(offset, offset + lines[item.line - 1].length);
-      } else item.node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    };
-    els.outline.append(link);
-  });
+  outlinePane.render(activeDoc(), headings);
   refreshTocs(headings);
 }
 
@@ -607,9 +666,10 @@ function handleSourceTab(event) {
 
 async function insertImage() {
   const doc = activeDoc(); if (!doc) return;
-  const transaction = transactionGate.capture();
+  const intent = captureEdit();
+  if (!intent) return;
   const image = await window.inkdown.chooseImage(doc.path);
-  if (!image || !transactionGate.isCurrent(transaction)) return;
+  if (!image || !isEditCurrent(intent)) return;
   if (state.sourceMode) return sourceEditing.insert(`![图片](${image.markdownPath})`);
   insertImageNode(image);
 }
@@ -626,13 +686,17 @@ async function handleDrop(event) {
   const images = files.filter(file => /^image\//.test(file.type));
   const doc = activeDoc();
   if (images.length && doc) {
-    const transaction = transactionGate.capture();
-    let range = document.caretRangeFromPoint?.(event.clientX, event.clientY) || null;
+    let intent = captureEdit();
+    let range = state.sourceMode ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY) || null;
+    if (range && !els.wysiwyg.contains(range.commonAncestorContainer)) range = null;
     for (const file of images) {
+      if (!isEditCurrent(intent)) return;
       try {
         const image = await window.inkdown.importImage(file, doc.path);
-        if (!transactionGate.isCurrent(transaction)) return toast('文档已变化，已取消过期的图片插入');
-        insertImageNode(image, range); range = null; transactionGate.refresh(transaction);
+        if (!isEditCurrent(intent)) return toast('编辑位置已变化，已取消图片插入');
+        if (state.sourceMode) sourceEditing.insert(`![图片](${image.markdownPath})`);
+        else insertImageNode(image, range);
+        range = null; intent = captureEdit();
       }
       catch (error) { toast(`图片导入失败：${error.message}`); }
     }
@@ -649,8 +713,9 @@ function insertTable() {
   format('insertHTML', '<table><thead><tr><th>列 1</th><th>列 2</th><th>列 3</th></tr></thead><tbody><tr><td><br></td><td><br></td><td><br></td></tr></tbody></table><p><br></p>');
 }
 
-function executeTableAction(action) {
-  if (state.sourceMode) return false;
+function executeTableAction(action, fromToolbar = false) {
+  if (state.sourceMode || projection.loading || document.body.inert) return false;
+  if (fromToolbar && !inputController.restoreTableToolbarCell()) return false;
   const command = action.replace(/^table-/, '');
   if (command === 'resize') {
     const context = inputController.tableContext();
@@ -732,11 +797,12 @@ async function executeAction(action, value) {
     case 'select-all': currentEditor().focus(); return document.execCommand('selectAll');
     case 'paste':
     case 'paste-plain': {
-      const transaction = transactionGate.capture();
+      const intent = captureEdit();
+      if (!intent) return;
       const { text, html } = action === 'paste-plain' ? { text: await window.inkdown.readClipboardText(), html: '' } : await window.inkdown.readClipboardContent();
-      if (!transactionGate.isCurrent(transaction)) return;
-      if (state.sourceMode) await pasteSourceClipboard(text, html, action === 'paste-plain');
-      else { els.wysiwyg.focus({ preventScroll: true }); await inputController.pasteContent(text, html, action === 'paste-plain'); }
+      if (!isEditCurrent(intent)) return;
+      if (state.sourceMode) await pasteSourceClipboard(text, html, action === 'paste-plain', intent);
+      else { els.wysiwyg.focus({ preventScroll: true }); await inputController.pasteContent(text, html, action === 'paste-plain', intent); }
       return;
     }
     case 'increase-heading': return changeHeadingLevel(-1);
@@ -889,11 +955,15 @@ function choosePaletteItem(index = state.paletteIndex) {
 function openSettings() {
   const s = state.settings;
   $('#settingTheme').value = s.theme; $('#settingFont').value = s.fontFamily; $('#settingFontSize').value = s.fontSize; $('#settingLineHeight').value = s.lineHeight; $('#settingContentWidth').value = s.contentWidth;
+  $('#settingContentLayout').value = s.contentLayout;
   $('#settingSpellcheck').checked = s.spellcheck; $('#settingStatusBar').checked = s.showStatusBar; $('#settingToolbar').checked = s.showToolbar; $('#settingRestore').checked = s.restoreSession;
   updateSettingsOutputs(); els.settings.classList.remove('hidden');
 }
 
-function updateSettingsOutputs() { $('#fontSizeOutput').textContent = `${$('#settingFontSize').value}px`; $('#lineHeightOutput').textContent = $('#settingLineHeight').value; $('#contentWidthOutput').textContent = `${$('#settingContentWidth').value}px`; }
+function updateSettingsOutputs() {
+  $('#fontSizeOutput').textContent = `${$('#settingFontSize').value}px`;
+  $('#lineHeightOutput').textContent = $('#settingLineHeight').value;
+  $('#contentWidthOutput').textContent = `${$('#settingContentWidth').value}px`;
 
 function readSettingsForm() {
   state.settings = { ...state.settings, theme: $('#settingTheme').value, fontFamily: $('#settingFont').value, fontSize: Number($('#settingFontSize').value), lineHeight: Number($('#settingLineHeight').value), contentWidth: Number($('#settingContentWidth').value), spellcheck: $('#settingSpellcheck').checked, showStatusBar: $('#settingStatusBar').checked, showToolbar: $('#settingToolbar').checked, restoreSession: $('#settingRestore').checked };
