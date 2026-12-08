@@ -964,14 +964,17 @@ function updateSettingsOutputs() {
   $('#fontSizeOutput').textContent = `${$('#settingFontSize').value}px`;
   $('#lineHeightOutput').textContent = $('#settingLineHeight').value;
   $('#contentWidthOutput').textContent = `${$('#settingContentWidth').value}px`;
+  $('#fixedContentWidthSetting').classList.toggle('hidden', $('#settingContentLayout').value !== 'fixed');
+}
 
 function readSettingsForm() {
-  state.settings = { ...state.settings, theme: $('#settingTheme').value, fontFamily: $('#settingFont').value, fontSize: Number($('#settingFontSize').value), lineHeight: Number($('#settingLineHeight').value), contentWidth: Number($('#settingContentWidth').value), spellcheck: $('#settingSpellcheck').checked, showStatusBar: $('#settingStatusBar').checked, showToolbar: $('#settingToolbar').checked, restoreSession: $('#settingRestore').checked };
+  state.settings = { ...state.settings, theme: $('#settingTheme').value, fontFamily: $('#settingFont').value, fontSize: Number($('#settingFontSize').value), lineHeight: Number($('#settingLineHeight').value), contentLayout: $('#settingContentLayout').value, contentWidth: Number($('#settingContentWidth').value), spellcheck: $('#settingSpellcheck').checked, showStatusBar: $('#settingStatusBar').checked, showToolbar: $('#settingToolbar').checked, restoreSession: $('#settingRestore').checked };
   saveSettings(state.settings); applySettings();
 }
 
 async function applySettings() {
   void themeController.apply(state.settings.theme);
+  document.body.classList.toggle('fixed-content-width', state.settings.contentLayout === 'fixed');
   const fonts = { system: '"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif', serif: 'Georgia,"Noto Serif SC","Songti SC",serif', mono: '"Cascadia Code","Cascadia Mono",Consolas,monospace' };
   document.documentElement.style.setProperty('--editor-font', fonts[state.settings.fontFamily]); document.documentElement.style.setProperty('--editor-size', `${state.settings.fontSize}px`); document.documentElement.style.setProperty('--editor-line', state.settings.lineHeight); document.documentElement.style.setProperty('--content-width', `${state.settings.contentWidth}px`);
   els.wysiwyg.spellcheck = state.settings.spellcheck; document.body.classList.toggle('hide-status', !state.settings.showStatusBar);
@@ -1080,6 +1083,17 @@ function escapeText(value) { const span = document.createElement('span'); span.t
 function escapeAttribute(value) { return escapeText(value).replace(/"/g, '&quot;'); }
 
 function bindUi() {
+  els.source.addEventListener('compositionstart', () => { sourceComposingId = activeDoc()?.id; });
+  els.source.addEventListener('compositionend', () => { sourceComposingId = null; });
+  $('#externalSaveAsBtn').onclick = () => saveDocument(activeDoc(), true);
+  $('#externalReloadBtn').onclick = async () => {
+    const doc = activeDoc();
+    if (!doc || (doc.dirty && !confirm('重新载入将放弃当前未保存修改，是否继续？'))) return;
+    const button = $('#externalReloadBtn'); button.disabled = true;
+    try { await externalFiles.reload(doc); }
+    catch (error) { toast(`重新载入失败：${error.message}`); }
+    finally { button.disabled = false; }
+  };
   els.source.addEventListener('paste', event => {
     event.preventDefault();
     void pasteSourceClipboard(event.clipboardData.getData('text/plain'), event.clipboardData.getData('text/html'));
@@ -1118,7 +1132,7 @@ function bindUi() {
   els.tableToolbar.addEventListener('mousedown', event => { if (!event.target.closest('input')) event.preventDefault(); });
   els.tableToolbar.addEventListener('click', event => {
     const action = event.target.closest('[data-table-action]')?.dataset.tableAction;
-    if (action) executeTableAction(`table-${action}`);
+    if (action) executeTableAction(`table-${action}`, true);
   });
   els.contextMenu.onclick = event => { const action = event.target.closest('[data-action]')?.dataset.action; if (action) { hideMenus(); executeAction(action); } };
   els.moreMenu.onclick = event => { const action = event.target.closest('[data-action]')?.dataset.action; if (action) { hideMenus(); executeAction(action); } };
@@ -1142,6 +1156,7 @@ function bindUi() {
 
 function bindKeyboard() {
   document.addEventListener('keydown', event => {
+    if (event.defaultPrevented) return;
     if (document.body.inert) { event.preventDefault(); return; }
     if (!els.settings.classList.contains('hidden') && event.key === 'Escape') return els.settings.classList.add('hidden');
     if (!els.palette.classList.contains('hidden')) return;
@@ -1153,6 +1168,7 @@ function bindKeyboard() {
 }
 
 async function boot() {
+  window.inkdown.onDocumentFileChanged(filePath => externalFiles.notify(filePath));
   window.inkdown.onSystemThemeChanged(() => { void themeController.refreshSystem(); });
   bindUi(); bindKeyboard(); void applySettings(); setSidebarMode(state.settings.sidebarMode || 'files'); renderRecentFiles();
   let closeGeneration = null;
