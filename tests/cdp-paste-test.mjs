@@ -238,4 +238,25 @@ try {
     }throw new Error('Native history redo lost a group')})()`);
   }
   console.log(JSON.stringify({visualDistantUndoGroups:true,sourceDistantUndoGroups:true}));
+  const editTargets = await evaluate(`(async()=>{
+    const e=document.querySelector('#wysiwyg'),s=document.querySelector('#sourceEditor'),mode=document.querySelector('#sourceModeBtn');
+    if(s.classList.contains('hidden'))mode.click();
+    const original='| Header |\\n| --- |\\n| keep cell |\\n\\nFirst paragraph\\n\\nSecond paragraph\\n';
+    s.value=original;s.dispatchEvent(new Event('input',{bubbles:true}));mode.click();
+    for(let i=0;i<150&&!e.querySelector('td');i++)await new Promise(r=>setTimeout(r,20));
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const [first,second]=e.querySelectorAll(':scope > p');
+    const place=node=>{e.focus();getSelection().collapse(node,node.childNodes.length)};
+    const paste=(text,html='')=>{const data=new DataTransfer();data.setData('text/plain',text);if(html)data.setData('text/html',html);e.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}))};
+    place(e.querySelector('td'));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    place(first);paste('Line A\\nLine B');
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    if(e.querySelector('th').textContent!=='Header'||e.querySelector('td').textContent!=='keep cell'||!first.textContent.includes('Line B'))throw new Error('Paragraph paste changed the previously focused table');
+    place(first);paste('stale clipboard','<strong>stale clipboard</strong>');place(second);
+    await window.inkdown.sanitizeHtml('<p>IPC barrier</p>');
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    if(e.textContent.includes('stale clipboard')||!second.contains(getSelection().anchorNode))throw new Error('Pending clipboard changed after the selection moved');
+    return {tableTargetIsolated:true,staleSelectionCancelled:true};
+  })()`);
+  console.log(JSON.stringify(editTargets));
 } finally { socket.close(); }

@@ -98,10 +98,14 @@ try {
   await writeFile(path.join(folder, 'c.md'), 'changed needle');
   // A result from a file changed after searching must not open an incorrect target.
   await writeFile(path.join(folder, 'a.md'), first + ' changed');
-  // For an open document its in-memory content is authoritative, even if disk changed.
+  // Clean open files refresh from disk; old search results must reject the new source.
+  const tabSelector = await evaluate(`'.tab[data-id="'+[...document.querySelectorAll('.tab')].find(t=>t.querySelector('.tab-name')?.textContent==='a.md').dataset.id+'"]'`);
+  await click(tabSelector);
+  await waitFor(`document.querySelector('#sourceEditor').value===${JSON.stringify(firstTextarea + ' changed')}`);
   await click('.search-result[data-result-index="1"]');
-  await waitFor(`document.querySelector('.tab.active .tab-name')?.textContent==='a.md'`);
-  assert.equal(await evaluate(`document.querySelector('#sourceEditor').value`), firstTextarea);
+  await waitFor(`document.querySelector('#toast').textContent.includes('内容已变化')`);
+  assert.equal(await evaluate(`document.querySelector('#sourceEditor').value`), firstTextarea + ' changed');
+  await click('#sourceEditor');
   await command('Input.insertText', { text: 'edited' });
   await click('.search-result[data-result-index="2"]');
   await waitFor(`document.querySelector('#toast').textContent.includes('内容已变化')`);
