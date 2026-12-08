@@ -1,13 +1,25 @@
+import { CaretGapController } from './caret-gap-controller.js';
+
 export class CaretModel {
   constructor(editor, resolveListContent) {
     this.editor = editor;
     this.resolveListContent = resolveListContent;
     this.pointerPlacementHandled = false;
+    this.gaps = new CaretGapController(editor, (node, start) => this.place(node, start));
   }
 
   bind() {
     this.editor.addEventListener('pointerdown', event => this.handlePointerDown(event));
     this.editor.addEventListener('pointerup', event => this.handlePointerUp(event));
+    this.editor.addEventListener('pointermove', event => {
+      if (!this.pointerAnchor || !(event.buttons & 1)) return;
+      const point = document.caretPositionFromPoint(event.clientX, event.clientY);
+      if (point && this.editor.contains(point.offsetNode)) {
+        const anchor = this.pointerAnchor;
+        window.getSelection().setBaseAndExtent(anchor.node, anchor.offset, point.offsetNode, point.offset);
+      }
+    });
+    document.addEventListener('pointerup', () => { this.pointerAnchor = null; });
   }
 
   place(element, atStart = false) {
@@ -43,15 +55,24 @@ export class CaretModel {
 
   handlePointerDown(event) {
     this.pointerPlacementHandled = false;
+    this.pointerAnchor = null;
     if (event.button !== 0 || event.shiftKey || event.detail > 1 || event.target.closest?.('input[type="checkbox"]')) return;
+    if (this.gaps.handlePointerDown(event)) { this.rememberPointerAnchor(); return; }
     const target = this.pointerTarget(event);
     if (!target) return;
-    const rect = this.contentRect(target.content);
+    const rect = target.rect;
     if (event.clientX >= rect.left && event.clientX <= rect.right) return;
     event.preventDefault();
     this.pointerPlacementHandled = true;
     this.editor.focus({ preventScroll: true });
-    this.place(target.content, event.clientX < rect.left);
+    this.placeOnRow(target, event.clientX);
+    this.rememberPointerAnchor();
+  }
+
+  rememberPointerAnchor() {
+    this.pointerPlacementHandled = true;
+    const selection = window.getSelection();
+    this.pointerAnchor = { node: selection.anchorNode, offset: selection.anchorOffset };
   }
 
   handlePointerUp(event) {
@@ -61,30 +82,28 @@ export class CaretModel {
     if (!selection.rangeCount || !selection.isCollapsed) return;
     const target = this.pointerTarget(event);
     if (!target || target.content.contains(selection.anchorNode)) return;
-    const rect = this.contentRect(target.content);
-    this.place(target.content, event.clientX <= rect.left || event.clientX < (rect.left + rect.right) / 2);
+    this.placeOnRow(target, event.clientX);
   }
 
   pointerTarget(event) {
-    let item = this.itemAtY(event.clientY);
-    if (!item) item = event.target.closest?.('li');
-    if (!item || !this.editor.contains(item)) return null;
-    return { item, content: this.resolveListContent(item, true) };
+    // Only actual text rows are eligible for marker-side correction. Margins are
+    // handled by the shared gap boundary, never by snapping to another row.
+    const rows = [...this.editor.querySelectorAll('li')].flatMap(item => {
+      const content = this.resolveListContent(item, false);
+      const range = document.createRange(); range.selectNodeContents(content);
+      return [...range.getClientRects()].filter(rect => rect.height > 0 && event.clientY >= rect.top && event.clientY <= rect.bottom)
+        .map(rect => ({ item, content, rect }));
+    });
+    return rows.sort((a, b) => this.depth(b.item) - this.depth(a.item) ||
+      Math.max(a.rect.left - event.clientX, event.clientX - a.rect.right, 0) -
+      Math.max(b.rect.left - event.clientX, event.clientX - b.rect.right, 0))[0] || null;
   }
 
-  itemAtY(y) {
-    const candidates = [...this.editor.querySelectorAll('li')].map(item => ({ item, content: this.resolveListContent(item, false) }))
-      .filter(entry => entry.content)
-      .map(entry => ({ ...entry, rect: this.contentRect(entry.content) }))
-      .filter(entry => y >= entry.rect.top - 5 && y <= entry.rect.bottom + 5);
-    candidates.sort((a, b) => Math.abs(y - (a.rect.top + a.rect.bottom) / 2) - Math.abs(y - (b.rect.top + b.rect.bottom) / 2) || this.depth(a.item) - this.depth(b.item));
-    return candidates[0]?.item || null;
-  }
-
-  contentRect(content) {
-    const range = document.createRange(); range.selectNodeContents(content);
-    const rect = range.getBoundingClientRect();
-    return rect.width || rect.height ? rect : content.getBoundingClientRect();
+  placeOnRow({ content, rect }, x) {
+    const point = document.caretPositionFromPoint(Math.max(rect.left + .5, Math.min(x, rect.right - .5)), (rect.top + rect.bottom) / 2);
+    if (!point || !content.contains(point.offsetNode)) return;
+    const range = document.createRange(); range.setStart(point.offsetNode, point.offset); range.collapse(true);
+    const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
   }
 
   depth(item) {
