@@ -111,6 +111,11 @@
         <button data-table-action="column-delete" title="删除当前列">删列</button>
       </div>
 
+      <div id="externalChangeBanner" class="external-change-banner hidden" role="status">
+        <span id="externalChangeMessage"></span>
+        <button id="externalReloadBtn">重新载入</button>
+        <button id="externalSaveAsBtn">另存为…</button>
+      </div>
       <section id="editorPane" class="editor-pane hidden">
         <article id="wysiwyg" class="wysiwyg" contenteditable="true" spellcheck="true" aria-label="实时 Markdown 编辑器"></article>
         <textarea id="sourceEditor" class="source-editor hidden" spellcheck="false" aria-label="Markdown 源码编辑器"></textarea>
@@ -146,7 +151,8 @@
           <label>编辑字体<select id="settingFont"><option value="system">系统字体</option><option value="serif">衬线字体</option><option value="mono">等宽字体</option></select></label>
           <label>字号 <output id="fontSizeOutput"></output><input id="settingFontSize" type="range" min="14" max="24" step="1"></label>
           <label>行高 <output id="lineHeightOutput"></output><input id="settingLineHeight" type="range" min="1.4" max="2.2" step="0.05"></label>
-          <label>正文宽度 <output id="contentWidthOutput"></output><input id="settingContentWidth" type="range" min="640" max="1100" step="20"></label>
+          <label>正文布局<select id="settingContentLayout"><option value="fluid">自适应窗口</option><option value="fixed">固定宽度</option></select></label>
+          <label id="fixedContentWidthSetting">正文宽度 <output id="contentWidthOutput"></output><input id="settingContentWidth" type="range" min="640" max="1100" step="20"></label>
           <label class="toggle-row"><span>拼写检查</span><input id="settingSpellcheck" type="checkbox"></label>
           <label class="toggle-row"><span>显示状态栏</span><input id="settingStatusBar" type="checkbox"></label>
           <label class="toggle-row"><span>显示浮动工具栏</span><input id="settingToolbar" type="checkbox"></label>
