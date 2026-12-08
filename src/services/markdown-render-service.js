@@ -1,53 +1,31 @@
-const { marked } = require('marked');
+const { Parser } = require('marked');
+const { parseMarkdownDocument, parser } = require('./markdown-document');
 const sanitizeHtml = require('sanitize-html');
-
-marked.setOptions({ gfm: true, breaks: true });
 
 function escapeHtml(value) {
   return String(value || '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
 
-function protectEditableTabs(value) {
-  let fence = null;
-  return String(value || '').split('\n').map(line => {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1] || null;
-    if (marker) {
-      if (!fence) fence = { char: marker[0], length: marker.length };
-      else if (marker[0] === fence.char && marker.length >= fence.length) fence = null;
-      return line;
-    }
-    if (fence || /^(?: {4}|\t)/.test(line)) return line;
-    const firstText = line.search(/\S/);
-    if (firstText < 0) return line;
-    return line.slice(0, firstText) + line.slice(firstText).replace(/\t/g, '<span data-md-tab="true">\t</span>');
-  }).join('\n');
-}
+parser.use({ extensions: [
+  { name: 'frontmatter', renderer: token => `<pre class="frontmatter"><code>${escapeHtml(token.text)}</code></pre>\n` },
+  { name: 'mathBlock', renderer: token => `<pre class="math-block"><code>${escapeHtml(token.text)}</code></pre>\n` },
+  { name: 'footnoteDefinition', renderer: () => '' },
+  { name: 'footnoteReference', renderer(token) {
+    return `<sup class="footnote-ref" data-label="${escapeHtml(token.label)}"><a href="#footnote-${encodeURIComponent(token.label)}">${token.number}</a></sup>`;
+  } },
+  { name: 'highlight', renderer(token) { return `<mark>${this.parser.parseInline(token.tokens)}</mark>`; } },
+  { name: 'editableTab', renderer: () => '<span data-md-tab="true">\t</span>' }
+] });
 
-function renderMarkdownDocument(value) {
-  let source = String(value || '');
-  let frontmatter = '';
-  const frontmatterMatch = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (frontmatterMatch) {
-    frontmatter = `<pre class="frontmatter"><code>${escapeHtml(frontmatterMatch[1])}</code></pre>`;
-    source = source.slice(frontmatterMatch[0].length);
-  }
-  source = protectEditableTabs(source);
-  const mathBlocks = [];
-  const footnotes = [];
-  source = source.replace(/^\[\^([^\]]+)\]:\s*(.+)$/gm, (_, label, content) => { footnotes.push({ label, content }); return ''; });
-  const footnoteOrder = [];
-  source = source.replace(/\[\^([^\]]+)\]/g, (_, label) => {
-    if (!footnoteOrder.includes(label)) footnoteOrder.push(label);
-    const number = footnoteOrder.indexOf(label) + 1;
-    return `<sup class="footnote-ref" data-label="${escapeHtml(label)}"><a href="#footnote-${encodeURIComponent(label)}">${number}</a></sup>`;
+function renderMarkdownDocument(tokens) {
+  const footnotes = [], numbers = new Map();
+  parser.walkTokens(tokens, token => {
+    if (token.type === 'footnoteDefinition') footnotes.push(token);
+    if (token.type !== 'footnoteReference') return;
+    if (!numbers.has(token.label)) numbers.set(token.label, numbers.size + 1);
+    token.number = numbers.get(token.label);
   });
-  source = source.replace(/\$\$\s*\n([\s\S]*?)\n\$\$/g, (_, formula) => {
-    const token = `INKDOWNMATHBLOCK${mathBlocks.length}TOKEN`;
-    mathBlocks.push(`<pre class="math-block"><code>${escapeHtml(formula.trim())}</code></pre>`);
-    return `\n\n${token}\n\n`;
-  });
-  source = source.replace(/==([^=\n]+)==/g, '<mark>$1</mark>');
-  let html = marked.parse(source);
+  let html = parser.parser(tokens);
   const headings = [];
   html = html.replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (_, level, inner) => {
     const label = inner.replace(/<[^>]+>/g, '').trim();
@@ -58,9 +36,8 @@ function renderMarkdownDocument(value) {
   const toc = `<nav class="document-toc">${headings.map(item => `<a class="toc-level-${item.level}" href="#${item.id}">${escapeHtml(item.label || '未命名标题')}</a>`).join('')}</nav>`;
   html = html.replace(/<p>\s*\[toc\]\s*<\/p>/gi, toc);
   html = html.replace(/<blockquote>\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/gi, (_, type) => `<blockquote class="callout callout-${type.toLowerCase()}"><p><strong>${type}</strong><br>`);
-  mathBlocks.forEach((block, index) => { html = html.replace(`<p>INKDOWNMATHBLOCK${index}TOKEN</p>`, block); });
-  if (footnotes.length) html += `<section class="footnotes"><hr><ol>${footnotes.map(item => `<li id="footnote-${encodeURIComponent(item.label)}" data-label="${escapeHtml(item.label)}">${marked.parseInline(item.content)}</li>`).join('')}</ol></section>`;
-  return frontmatter + html;
+  if (footnotes.length) html += `<section class="footnotes"><hr><ol>${footnotes.map(item => `<li id="footnote-${encodeURIComponent(item.label)}" data-label="${escapeHtml(item.label)}">${Parser.parseInline(item.tokens, parser.defaults)}</li>`).join('')}</ol></section>`;
+  return html;
 }
 
 function sanitizeRenderedHtml(html, options = {}) {
@@ -79,7 +56,7 @@ function sanitizeRenderedHtml(html, options = {}) {
   });
 }
 
-function renderMarkdown(source) { return sanitizeRenderedHtml(renderMarkdownDocument(source)); }
+function renderMarkdown(source) { return sanitizeRenderedHtml(renderMarkdownDocument(parseMarkdownDocument(source).tokens)); }
 function sanitizeClipboardHtml(html) {
   return sanitizeRenderedHtml(String(html || ''), {
     nonTextTags: ['script', 'style', 'textarea', 'option', 'button', 'select', 'svg', 'iframe', 'noscript']
@@ -87,14 +64,13 @@ function sanitizeClipboardHtml(html) {
 }
 
 function renderProjection(value) {
-  const source = String(value || ''), html = renderMarkdown(source);
-  const normalized = source.replace(/\r\n?/g, '\n');
+  const { source, normalized, tokens } = parseMarkdownDocument(value);
+  const html = sanitizeRenderedHtml(renderMarkdownDocument(tokens));
   const offsets = [0];
   for (let index = 0; index < source.length; index++) {
     if (source[index] === '\r' && source[index + 1] === '\n') index++;
     offsets.push(index + 1);
   }
-  const tokens = marked.lexer(normalized);
   // Definitions/raw HTML and custom block transforms require the compatibility path.
   if (tokens.map(token => token.raw).join('') !== normalized) return { html, spans: null };
   let cursor = 0;
@@ -103,7 +79,7 @@ function renderProjection(value) {
     const start = cursor; cursor += token.raw.length;
     if (token.type === 'space') continue;
     const tag = { paragraph: 'P', heading: `H${token.depth}`, list: token.ordered ? 'OL' : 'UL',
-      code: 'PRE', table: 'TABLE', blockquote: 'BLOCKQUOTE', hr: 'HR' }[token.type];
+      code: 'PRE', mathBlock: 'PRE', table: 'TABLE', blockquote: 'BLOCKQUOTE', hr: 'HR' }[token.type];
     if (!tag) return { html, spans: null };
     const end = start + token.raw.trimEnd().length;
     spans.push({ start: offsets[start], end: offsets[end], tag });
