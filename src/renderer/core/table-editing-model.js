@@ -13,8 +13,8 @@ export class TableEditingModel {
     return cell && this.editor.contains(cell) ? cell : null;
   }
 
-  context(node = null, allowRemembered = false) {
-    const cell = this.cellFromNode(node) || (allowRemembered && this.activeCell?.isConnected ? this.activeCell : null);
+  context(node = null) {
+    const cell = this.cellFromNode(node);
     if (!cell) return null;
     this.activeCell = cell;
     const table = cell.closest('table');
@@ -29,6 +29,11 @@ export class TableEditingModel {
     this.editor.focus({ preventScroll: true });
     this.caretModel.place(cell, atStart);
     return true;
+  }
+
+  restoreToolbarCell() {
+    if (this.context()) return true;
+    return this.editor.contains(this.activeCell) && this.activateCell(this.activeCell);
   }
 
   ensureBody(table) {
@@ -58,7 +63,7 @@ export class TableEditingModel {
   }
 
   navigate(backwards = false) {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     const cells = [...context.table.querySelectorAll('th,td')];
     let target = cells[cells.indexOf(context.cell) + (backwards ? -1 : 1)];
@@ -72,7 +77,7 @@ export class TableEditingModel {
   }
 
   moveVertical(direction = 1) {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     let targetRow = context.rows[context.rowIndex + direction];
     if (!targetRow && direction > 0) {
@@ -84,7 +89,7 @@ export class TableEditingModel {
   }
 
   insertRow(position = 'after') {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     const row = this.createRow(context.table);
     if (context.row.parentElement?.tagName === 'THEAD') this.ensureBody(context.table).prepend(row);
@@ -94,7 +99,7 @@ export class TableEditingModel {
   }
 
   deleteRow() {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context || context.row.parentElement?.tagName === 'THEAD') return false;
     const bodyRows = [...this.ensureBody(context.table).rows];
     if (bodyRows.length <= 1) {
@@ -107,7 +112,7 @@ export class TableEditingModel {
   }
 
   insertColumn(position = 'after') {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     const insertAt = context.columnIndex + (position === 'after' ? 1 : 0);
     for (const row of context.rows) {
@@ -119,7 +124,7 @@ export class TableEditingModel {
   }
 
   deleteColumn() {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     if (this.columnCount(context.table) <= 1) return this.deleteTable();
     for (const row of context.rows) row.cells[context.columnIndex]?.remove();
@@ -128,7 +133,7 @@ export class TableEditingModel {
   }
 
   alignColumn(alignment = '') {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     for (const row of context.rows) {
       const cell = row.cells[context.columnIndex];
@@ -140,7 +145,7 @@ export class TableEditingModel {
   }
 
   resize(rowCount, columnCount) {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     const rows = Math.max(1, Math.min(100, Number(rowCount) || 1));
     const columns = Math.max(1, Math.min(30, Number(columnCount) || 1));
@@ -155,7 +160,7 @@ export class TableEditingModel {
   }
 
   deleteTable() {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     const paragraph = document.createElement('p');
     paragraph.innerHTML = '<br>';
@@ -165,7 +170,7 @@ export class TableEditingModel {
   }
 
   selectCell() {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     const range = document.createRange(); range.selectNodeContents(context.cell);
     const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
@@ -173,7 +178,7 @@ export class TableEditingModel {
   }
 
   selectRow() {
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
     const range = document.createRange(); range.setStart(context.row.cells[0], 0); range.setEnd(context.row.cells[context.row.cells.length - 1], context.row.cells[context.row.cells.length - 1].childNodes.length);
     const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
@@ -206,8 +211,9 @@ export class TableEditingModel {
 
   pasteMatrix(text) {
     if (!/[\t\r\n]/.test(text)) return false;
-    const context = this.context(null, true);
+    const context = this.context();
     if (!context) return false;
+    if (!context.cell.contains(window.getSelection().focusNode)) return false;
     const matrix = String(text).replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(row => row.split('\t'));
     const targetRows = context.rowIndex + matrix.length;
     const targetColumns = context.columnIndex + Math.max(...matrix.map(row => row.length));

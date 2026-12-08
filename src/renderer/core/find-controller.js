@@ -1,37 +1,19 @@
 import { revealTextRange, revealSourceMatch } from './search-scroll.js';
+import { literalRanges, literalSearch } from '../../shared/literal-search.mjs';
 
 export function findTextRanges(value, query, limit = 5000) {
-  const text = String(value || '');
-  const needle = String(query || '');
-  if (!needle) return [];
-  const haystack = text.toLocaleLowerCase();
-  const normalizedNeedle = needle.toLocaleLowerCase();
-  const matches = [];
-  let offset = 0;
-  while (matches.length < limit) {
-    const index = haystack.indexOf(normalizedNeedle, offset);
-    if (index < 0) break;
-    matches.push({ start: index, end: index + needle.length });
-    offset = index + Math.max(1, needle.length);
-  }
-  return matches;
+  return [...literalRanges(String(value ?? ''), literalSearch(query), limit)];
 }
 
 export function replaceTextRanges(value, query, replacement) {
   const text = String(value || '');
-  const needle = String(query || '');
-  if (!needle) return { value: text, count: 0 };
-  const normalizedText = text.toLocaleLowerCase();
-  const normalizedNeedle = needle.toLocaleLowerCase();
   const inserted = String(replacement ?? '');
   const parts = [];
   let offset = 0;
   let count = 0;
-  while (offset <= text.length) {
-    const index = normalizedText.indexOf(normalizedNeedle, offset);
-    if (index < 0) break;
-    parts.push(text.slice(offset, index), inserted);
-    offset = index + needle.length;
+  for (const { start, end } of literalRanges(text, literalSearch(query))) {
+    parts.push(text.slice(offset, start), inserted);
+    offset = end;
     count++;
   }
   if (!count) return { value: text, count: 0 };

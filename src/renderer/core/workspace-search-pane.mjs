@@ -118,7 +118,7 @@ export class WorkspaceSearchPane {
         const location = document.createElement('strong'); location.textContent = `第 ${result.line} 行 · 第 ${result.column} 列`;
         const preview = document.createElement('p');
         const start = Math.max(0, result.previewColumn || 0);
-        const end = Math.min(result.preview.length, start + response.query.length);
+        const end = Math.min(result.preview.length, start + result.matchText.length);
         const mark = document.createElement('mark'); mark.textContent = result.preview.slice(start, end);
         preview.append(document.createTextNode(result.preview.slice(0, start)), mark, document.createTextNode(result.preview.slice(end)));
         row.append(location, preview);

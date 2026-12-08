@@ -1,3 +1,5 @@
+import { literalSearch } from '../../shared/literal-search.mjs';
+
 export async function sourceDigest(content) {
   const bytes = new TextEncoder().encode(content);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -27,7 +29,7 @@ export class SearchResultNavigation {
       if (document.content !== content || hash !== result.sourceHash
           || !Number.isInteger(result.start) || result.start < 0
           || content.slice(result.start, result.end) !== result.matchText
-          || result.matchText.toLocaleLowerCase() !== query.toLocaleLowerCase()) return 'changed';
+          || literalSearch(query)?.exec(result.matchText)?.[0] !== result.matchText) return 'changed';
       return await this.commit(document, result, query, isLatest) ? 'opened' : 'cancelled';
     } catch (error) {
       if (!isCurrent()) return 'cancelled';
