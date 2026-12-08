@@ -160,6 +160,8 @@ Renderer localStorage keys:
 
 Sessions never store editable HTML. In the packaged app, user styles live in `config/markdown-style.json` and `config/custom.css` beside `Inkdown.exe`. Initial creation copies templates with `flag: wx`, so application startup never replaces existing configuration. Development mode uses the isolated Electron user-data directory.
 
+Unavailable backing files also retain source content in private recovery via recoveryRequired, even if their original dirty flag is false. The flag is transient; the saved snapshot uses the existing dirtyFiles source representation, and restoration protects that source as unsaved content. This is recovery storage, not an automatic file write.
+
 Document file saving is manual-only (Ctrl+S/menu Save or Save As). Automatic-save timers and their settings/UI are removed. Settings load only supported default keys, so older stored automatic-save preferences cannot re-enable writes. Session recovery snapshots still persist after edits/exit but never write to the original document file; recovery and automatic file saving are separate behaviors.
 
 ## 7. Custom style architecture
@@ -186,10 +188,17 @@ Only trusted CSS should be loaded because CSS can request external resources wit
 - `workspace-search-service-test.cjs`: all-occurrence matching, deterministic ordering, bounded concurrency, metadata caching/invalidation, and truncation.
 - `search-result-navigation-test.mjs`: last-click wins, context cancellation, changed-content rejection, and read-failure isolation.
 - `document-open-coordinator-test.mjs`: latest-open wins, edit cancellation, stale-error suppression, existing dirty-document reuse, pending-read deduplication, and bounded batch reads.
+- `external-file-sync-test.cjs`: stable metadata changes, same-size writes, replacement/recreation, removed-watch cancellation, source-only reload, dirty protection, own-save baselines, busy/revision/mode/close guards, missing-file recovery and bounded reads.
+- `cdp-external-change-test.mjs`: real external file writes and atomic replacement, background tabs, native conflict save confirmation, explicit reload, own-save undo/redo, deletion recovery, source refresh, caret/viewport and control focus preservation.
+- `cdp-list-gap-caret-test.mjs`: repeated native clicks in both halves of loose nested-list gaps, beside markers and in far whitespace; actual editable landing rectangles, unchanged surrounding text positions and exact untouched source. Parent/child, sibling-item, ordinary paragraph and quote boundaries exercise input at the clicked line, composition, source order and exact undo. Pure gap/text/outside-boundary cases run in renderer-core-models-test.mjs; architecture-boundaries-test.mjs checks transient paragraphs are absent from codec output.
+- `cdp-list-layout-test.mjs`: compact/loose/task lists have no phantom lines and bounded item/child spacing. Pretty/compact rendered HTML normalizes identically; inline word separators, genuine paragraph/BR breaks and exact code whitespace remain intact. No-op visual normalization and mode changes retain exact source. Source and packaged screenshots support visual inspection; caret/list keyboard regressions remain separate requirements.
+- The list layout suite also edits a list item with a child list, continuation paragraph, quote and code block, and checks source order. Editing a separate paragraph in a document with Markdown-like literals inside a fence must preserve the original code bytes.
 - `cdp-new-document-latency-test.mjs`: welcome-page focus, immediate first input, rapid creates, editor top layout, and startup restore isolation.
 - `cdp-tab-list-test.mjs`: nested list structure, Enter/Tab/Backspace, source order, task markers, pointer placement, undo/redo, source stability, and CSS list configuration isolation.
 - `cdp-user-style-test.mjs`: external custom.css creation/reload, Emoji markers/prefixes, and task marker isolation.
+- `cdp-editor-layout-test.mjs`: bounded fluid gutters at multiple viewport widths, long table tokens, explicit fixed width, fluid source mode, preference persistence and unchanged Markdown; captures a client screenshot for visual review.
 - `cdp-app-menu-test.mjs`: click-only menu behavior and action dispatch; typewriter button/menu/palette/F9 removal, ignored legacy preferences, retained F8 focus behavior, compact chrome and on-demand statistics/dismissal.
+- `cdp-outline-test.mjs`: native disclosure clicks, nested fold retention, independent documents/duplicate titles, mode/body-edit retention, unrelated heading insertion, keyboard expansion and source/visual title navigation with exact source unchanged. Captures a source/packaged sidebar screenshot. Pure hierarchy/key cases run in renderer-core-models-test.mjs.
 - `cdp-manual-save-test.mjs`: legacy autosave preferences are ignored; editing a real file and switching tabs do not write it, Ctrl+S writes the intended source, dirty status and recovery snapshots remain intact.
 - `cdp-search-test.mjs`: editor-scoped visual matching, all-match highlighting and cleanup, empty-result feedback, forward/backward wrapping, and current/total count updates.
 - `cdp-search-navigation-test.mjs`: native key/mouse navigation through long visual paragraphs and wrapped source; exact workspace offsets including hidden link targets and CRLF; stale-result rejection and open-document preservation; grouped counts, result keyboard navigation, clear, and immediate Enter.
@@ -197,6 +206,7 @@ Only trusted CSS should be loaded because CSS can request external resources wit
 - `cdp-table-editing-test.mjs`: rendered-table keyboard navigation, safe header operations, row/column commands, resize, context menu, matrix paste, selection shortcuts, source-mode cleanup, GFM alignment persistence, editor-bounded toolbar placement for scrolled long tables, offscreen hiding/reappearance, mutually exclusive selection tools and sidebar resize tracking. Pure placement bounds/offscreen cases also run in renderer-core-models-test.mjs.
 - `cdp-paste-test.mjs`: exact Markdown source, representative GPT semantic HTML (heading/list/bold/link/table/fenced code), HTML precedence over numbered plain text, removal of styles/code-copy controls, source-mode rich paste, native menu clipboard reading, partial replacement/caret, multiline code/literal paste, stale rich-text cancellation, and large clipboard latency. `electron-clipboard-fixture.cjs` supplies actual Windows HTML/plain formats for the menu test without adding a production clipboard-writing API.
 - The paste suite also sends native Ctrl+C/Ctrl+V in the middle of a 150-paragraph document and checks viewport/caret stability with focus mode both disabled and enabled.
+- The paste suite checks that remembered table state cannot receive a paragraph paste and that a pending rich paste cannot commit after a selection change.
 - `export-security-test.cjs`: export directory/symlink boundaries, non-image/signature/size rejection, CSP, and DOCX export/import roundtrip after removing unused Mammoth CLI dependencies.
 - `cdp-security-test.mjs`: actual inline-script/network/permission blocking, sanitizer checks, and usable editor under CSP, in source and packaged Electron.
 - `node tests/run-export-runtime-test.cjs [--packaged]`: real PDF generation and request cancellation for unrelated local files/HTTPS, temporary-file cleanup, using source Electron with a fresh profile; `--packaged` loads the exact service from the packaged ASAR.
@@ -242,8 +252,10 @@ AI contributor configuration is development-only: root/subdirectory AGENTS.md, .
 
 Prioritized, not silently solved:
 
+The [code review](CODE_REVIEW.md) documents the original defects and remediation status. Ordered list blocks, verified paste targets, parser-scoped extensions, recursive DOCX traversal and original-text search offsets now have regression coverage. Unified file identity and atomic original-file saving remain open.
+
 1. **Source-range coverage:** verified ordinary projections use top-level block range patches. Custom/raw/reference projections retain a whole-document codec compatibility path, and a changed large list/table still decodes as one block. General syntax-tree mapping and dirty-block tracking are not implemented.
-2. **Renderer orchestration size:** session I/O, normal async opening, and workspace search pane logic are extracted, but `app.js` still coordinates store/projection lifecycle, commands, outline, and other panes.
+2. **Renderer orchestration size:** session I/O, normal async opening, workspace search and outline pane logic are extracted, but `app.js` still coordinates store/projection lifecycle, commands, heading extraction and other panes.
 3. **Conversion fidelity:** shared Turndown rules remove configuration duplication, but browser/Node DOM parsers and lossy HTML imports still require representative parity fixtures. Shared configuration is not proof of lossless Markdown roundtrips.
 4. **Shortcut documentation generation:** runtime menus, keyboard routing, and command-palette entries now share `command-registry.js`; README shortcut prose is still maintained manually.
 5. **Async projection input queue:** `ProjectionCoordinator` now owns revisions and loading state, but input attempted during a large asynchronous projection is not yet queued as an edit intent.
@@ -251,5 +263,6 @@ Prioritized, not silently solved:
 7. **Custom CSS scope:** exporting custom styles is not supported yet.
 8. **Filesystem capabilities:** trusted sender checks and tested CSP/sandbox/permission restrictions protect the current IPC boundary, but preload still exposes path-based file operations. Move toward main-issued file capabilities; a future renderer compromise must not authorize arbitrary local writes.
 9. **Search scope/mapping:** workspace search indexes saved files and deliberately opens results in source mode. Mapping arbitrary source spans to visual positions is not implemented. Unsaved edits can invalidate a disk-search result; users must save and search again. Source-range visual transactions remain necessary for a general bidirectional mapping.
+10. **File identity and replacement:** tabs and save queues still use the existing document/path identity. Bringing file aliases and atomic replacement into a shared repository requires coordinated changes across open, save, restore and monitoring.
 
 When addressing these, protect existing behavior with tests first and prefer a coherent boundary change over a sequence of symptom patches.
